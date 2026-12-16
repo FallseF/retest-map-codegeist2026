@@ -43,9 +43,13 @@ export const forge = {
   optionalFields: ['description'],
   /** Jira rejects new work items with a matching summary. */
   rejectSummary: undefined as RegExp | undefined,
+  /** How many created work items Jira leaves out of its answer. */
+  dropFromAnswer: 0,
   /** Work items that Jira's search does not show yet. */
   unindexed: new Set<string>(),
   undeletable: new Set<string>(),
+  /** Runs before a value reaches storage, so that a test can hold back one write. */
+  beforeSet: undefined as ((key: string, value: any) => Promise<void> | undefined) | undefined,
   /** Account that `asUser()` acts for. Set by the invocation helpers. */
   currentUser: '',
   nextIssueNumber: 1,
@@ -66,8 +70,10 @@ export const forge = {
     this.linkTypes = [{ id: '1', name: 'Relates', outward: 'relates to' }, { id: '2', name: 'Blocks', outward: 'blocks' }];
     this.optionalFields = ['description'];
     this.rejectSummary = undefined;
+    this.dropFromAnswer = 0;
     this.unindexed.clear();
     this.undeletable.clear();
+    this.beforeSet = undefined;
     this.currentUser = '';
     this.nextIssueNumber = 1;
   },
@@ -102,6 +108,7 @@ export const fakeKvs = {
   },
   set: async (key: string, value: unknown, options?: { keyPolicy?: string }): Promise<void> => {
     await roundTrip();
+    await forge.beforeSet?.(key, value);
     if (!/^(?!\s+$)[a-zA-Z0-9:._\s#-]{1,500}$/.test(key)) throw new Error(`Invalid KVS key ${key}`);
     if (options?.keyPolicy === 'FAIL_IF_EXISTS' && storage.has(key)) throw new Error(`Key ${key} already exists`);
     storage.set(key, JSON.stringify(value));
@@ -161,7 +168,7 @@ function answerJira(method: string, path: string, body: any): Response {
     const created = wanted.filter((item) => !isRejected(item)).map(({ fields }) =>
       forge.addIssue({ key: `LAB-${forge.nextIssueNumber}`, summary: fields.summary, ...(fields.labels ? { labels: fields.labels } : {}) }),
     );
-    return json(201, { issues: created.map(({ id, key }) => ({ id, key })), errors: wanted.flatMap((item, failedElementNumber) => (isRejected(item) ? [{ failedElementNumber, status: 400, elementErrors: { errorMessages: ['Simulated rejection.'] } }] : [])) });
+    return json(201, { issues: created.slice(forge.dropFromAnswer).map(({ id, key }) => ({ id, key })), errors: wanted.flatMap((item, failedElementNumber) => (isRejected(item) ? [{ failedElementNumber, status: 400, elementErrors: { errorMessages: ['Simulated rejection.'] } }] : [])) });
   }
   if (pathname === '/rest/api/3/issueLinkType') {
     return json(200, { issueLinkTypes: forge.linkTypes });

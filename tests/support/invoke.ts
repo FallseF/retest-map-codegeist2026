@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 import { handler, previewRetest } from '../../src/index';
 import type { PreviewInput, PreviewResult } from '../../src/actions/previewRetest';
-import type { CaseRecord } from '../../src/engine';
+import { planSampleIssues, type CaseRecord } from '../../src/engine';
 import { forge } from './fakeForge';
 
 export const ALICE = '712020:aaaaaaaa-0000-4000-8000-000000000001';
@@ -57,3 +57,10 @@ export async function secondProcess(): Promise<typeof call> {
 }
 
 export const openCase = async (accountId: string): Promise<CaseRecord> => (await callOk(accountId, 'open')).case;
+
+/** What the page sends along when the user creates or deletes sample work items in the state shown. */
+export const planShown = (record: CaseRecord): object => ({ version: record.version, projectId: '20001', testIds: planSampleIssues(record).map((target) => target.testId) });
+export const listShown = (record: CaseRecord): object => ({ version: record.version, issueKeys: record.createdIssues.map((issue) => issue.key) });
+export const tryCreateSamples = async (accountId: string): Promise<Answer> => call(accountId, 'createSampleIssues', planShown(await openCase(accountId)));
+export const createSamples = async (accountId: string): Promise<any> => callOk(accountId, 'createSampleIssues', planShown(await openCase(accountId)));
+export const deleteSamples = async (accountId: string): Promise<any> => callOk(accountId, 'deleteSampleIssues', listShown(await openCase(accountId)));

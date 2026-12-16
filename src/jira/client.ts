@@ -1,5 +1,5 @@
 import api, { route, type Route } from '@forge/api';
-import type { IssueLink } from '../engine';
+import type { IssueLink, NumberedTarget } from '../engine';
 import { AppError } from '../errors';
 
 export interface IssueDetails extends IssueLink {
@@ -181,8 +181,19 @@ const toDocument = (text: string): unknown => ({
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 });
 
-const summaryWithLabel = (name: string): string => `[Retest Map sample] ${name}`;
-const summaryWithMarker = (marker: string, name: string): string => `[Retest Map sample ${marker}] ${name}`;
+/** The attempt's marker finds the work items again, and the target's number tells them apart. */
+const labelsOf = (marker: string, target: NumberedTarget): string[] => [marker, `${marker}-${target.number}`];
+const summaryWithLabel = (target: NumberedTarget): string => `[Retest Map sample] ${target.name}`;
+const summaryWithMarker = (marker: string, target: NumberedTarget): string =>
+  `[Retest Map sample ${marker} ${target.number}] ${target.name}`;
+
+/** True only for a work item that carries this target's number and no other one. */
+function belongsTo({ fields }: JiraIssue, marker: string, target: NumberedTarget): boolean {
+  const numbered = (fields?.labels ?? []).filter((label) => label.startsWith(`${marker}-`));
+  if (numbered.length === 0) return fields?.summary === summaryWithMarker(marker, target);
+  const [, own] = labelsOf(marker, target);
+  return numbered.length === 1 && numbered[0] === own && fields?.summary === summaryWithLabel(target);
+}
 
 /** All work items come from one request, which ends with the Forge invocation that sent it. */
 const CREATION_WINDOW_MS = 2 * 60_000;
@@ -190,7 +201,7 @@ const CREATION_WINDOW_MS = 2 * 60_000;
 const CLOCK_TOLERANCE_MS = 60_000;
 
 export interface SampleIssues {
-  /** In the order of the requested names. Null where no work item exists. */
+  /** In the order of the targets. Null where Jira rejected or did not show a work item. */
   issues: Array<IssueLink | null>;
   problem: string | null;
 }
@@ -200,17 +211,17 @@ export interface SampleIssues {
  * project allows labels and in the summary otherwise, so that they can be found again.
  * Throws JIRA_OUTCOME_UNKNOWN if Jira may have created them without us seeing the answer.
  */
-export async function createSampleIssues(projectId: string, marker: string, names: readonly string[]): Promise<SampleIssues> {
+export async function createSampleIssues(projectId: string, marker: string, targets: readonly NumberedTarget[]): Promise<SampleIssues> {
   const type = await findSimpleIssueType(projectId);
   const { status, body } = await request(route`/rest/api/3/issue/bulk`, {
     method: 'POST',
     body: {
-      issueUpdates: names.map((name) => ({
+      issueUpdates: targets.map((target) => ({
         fields: {
           project: { id: projectId },
           issuetype: { id: type.id },
-          summary: type.acceptsLabels ? summaryWithLabel(name) : summaryWithMarker(marker, name),
-          ...(type.acceptsLabels ? { labels: [marker] } : {}),
+          summary: type.acceptsLabels ? summaryWithLabel(target) : summaryWithMarker(marker, target),
+          ...(type.acceptsLabels ? { labels: labelsOf(marker, target) } : {}),
           ...(type.acceptsDescription
             ? { description: toDocument('Synthetic record created by Retest Map. Delete it from the Retest Map page.') }
             : {}),
@@ -225,17 +236,19 @@ export async function createSampleIssues(projectId: string, marker: string, name
     issues?: JiraIssue[];
     errors?: Array<{ failedElementNumber?: number; elementErrors?: unknown }>;
   };
-  if (status >= 500 || status === 408 || (succeeded(status) && !result.issues)) {
+  const created = result.issues ?? [];
+  const rejected = new Set((result.errors ?? []).map((error) => error.failedElementNumber));
+  // The answer has no numbers. Its order is only usable if every target is either created or rejected.
+  const isComplete = created.length + rejected.size === targets.length;
+  if (status >= 500 || status === 408 || (succeeded(status) && !isComplete)) {
     throw new AppError('JIRA_OUTCOME_UNKNOWN', 'Jira did not confirm whether the work items were created.');
   }
-  const created = result.issues ?? [];
   if (!succeeded(status) || created.length === 0) {
     throw new AppError('JIRA_UNAVAILABLE', describeJiraError(result.errors?.[0]?.elementErrors ?? body, status));
   }
-  const rejected = new Set((result.errors ?? []).map((error) => error.failedElementNumber));
   const queue = created.map(({ id, key }) => ({ id, key }));
   return {
-    issues: names.map((_, position) => (rejected.has(position) ? null : (queue.shift() ?? null))),
+    issues: targets.map((_, position) => (rejected.has(position) ? null : (queue.shift() ?? null))),
     problem: rejected.size > 0 ? `Jira rejected some: ${describeJiraError(result.errors?.[0]?.elementErrors, status)}` : null,
   };
 }
@@ -243,7 +256,7 @@ export async function createSampleIssues(projectId: string, marker: string, name
 export interface SampleAttempt {
   projectId: string;
   marker: string;
-  names: readonly string[];
+  targets: readonly NumberedTarget[];
   startedAt: string;
   /** Who started it. The app creates work items as this user, so Jira names them as the creator. */
   accountId: string;
@@ -254,10 +267,10 @@ export interface SampleAttempt {
  *
  * What is found here can later be deleted, and anyone who sees the marker in Jira can copy
  * it. So the marker alone proves nothing: the creator and the creation time, which nobody
- * can edit, and the exact summary have to match as well. That also rules out clones. If two
- * work items still fit the same name, neither is taken, because a guess could delete the wrong one.
+ * can edit, the target's number and the exact summary have to match as well. If two work
+ * items still fit the same target, neither is taken, because a guess could delete the wrong one.
  */
-export async function findSampleIssues({ projectId, marker, names, startedAt, accountId }: SampleAttempt): Promise<SampleIssues> {
+export async function findSampleIssues({ projectId, marker, targets, startedAt, accountId }: SampleAttempt): Promise<SampleIssues> {
   const { status, body } = await request(route`/rest/api/3/search/jql`, {
     method: 'POST',
     body: {
@@ -274,12 +287,8 @@ export async function findSampleIssues({ projectId, marker, names, startedAt, ac
     return fields?.creator?.accountId === accountId && created >= earliest && created <= latest;
   });
   const ambiguous: string[] = [];
-  const issues = names.map((name) => {
-    const matches = own.filter(
-      ({ fields }) =>
-        fields?.summary === summaryWithMarker(marker, name) ||
-        (fields?.summary === summaryWithLabel(name) && fields.labels?.includes(marker)),
-    );
+  const issues = targets.map((target) => {
+    const matches = own.filter((issue) => belongsTo(issue, marker, target));
     if (matches.length > 1) ambiguous.push(matches.map((match) => match.key).join(' and '));
     const [match] = matches;
     return match && matches.length === 1 ? { id: match.id, key: match.key } : null;
@@ -288,7 +297,7 @@ export async function findSampleIssues({ projectId, marker, names, startedAt, ac
     issues,
     problem:
       ambiguous.length > 0
-        ? `${ambiguous.join('; ')} look the same, so this app does not track them. Delete the ones you do not need in Jira.`
+        ? `${ambiguous.join('; ')} look the same, so this app does not track them. Delete the ones you do not need in Jira, then check again.`
         : null,
   };
 }

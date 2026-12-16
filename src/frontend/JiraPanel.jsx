@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import {
   Box, Button, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, xcss,
 } from '@forge/react';
-import { MAX_SAMPLE_ISSUES, planSampleIssues } from '../engine';
+import { markerOf, MAX_SAMPLE_ISSUES, planSampleIssues } from '../engine';
 import { JiraCheckNotice, WorkItem } from './shared';
 
 const keyField = xcss({ width: '140px' });
@@ -34,22 +34,38 @@ const countOf = (count) => `${count} work item${count === 1 ? '' : 's'}`;
 
 /** Everything this app created, or may have created, and has not seen deleted. */
 const TrackedWorkItems = ({ record, busy, call }) => {
+  const unfinished = record.sampleOperation;
   const unverified = record.createdIssues.filter((issue) => issue.unverified);
   const keys = (issues) => issues.map((issue) => issue.key).join(', ');
   return (
     <Stack space="space.150">
-      {record.sampleOperation && (
+      {unfinished && (
         <SectionMessage appearance="warning" title="Creating sample work items did not finish">
           <Stack space="space.100">
-            <Text>Jira may have created some of them. Check before you create them again.</Text>
-            <Inline><Button isDisabled={busy} onClick={() => call('reconcileSampleIssues')}>Check what was created</Button></Inline>
+            <Text>{`Not confirmed: ${unfinished.targets.map((target) => target.name).join(', ')}.`}</Text>
+            <Text>Jira may have created them, and its search can lag behind. Check again before you stop looking.</Text>
+            <Text>{`Stop looking only if a search for "${markerOf(unfinished)}" in Jira does not show them. This app cannot delete them afterwards.`}</Text>
+            <Inline space="space.100" shouldWrap rowSpace="space.100">
+              <Button isDisabled={busy} onClick={() => call('reconcileSampleIssues')}>Check what was created</Button>
+              <Button
+                appearance="subtle"
+                isDisabled={busy}
+                onClick={() => call('dismissSampleOperation', { testIds: unfinished.targets.map((target) => target.testId) })}
+              >
+                {`Stop looking for ${unfinished.targets.length}`}
+              </Button>
+            </Inline>
           </Stack>
         </SectionMessage>
       )}
       {record.createdIssues.length > 0 && (
         <Inline space="space.200" alignBlock="center" shouldWrap>
           <Text>{`${countOf(record.createdIssues.length)} on the cleanup list: ${keys(record.createdIssues)}.`}</Text>
-          <Button appearance="danger" isDisabled={busy} onClick={() => call('deleteSampleIssues')}>
+          <Button
+            appearance="danger"
+            isDisabled={busy}
+            onClick={() => call('deleteSampleIssues', { issueKeys: record.createdIssues.map((issue) => issue.key) })}
+          >
             {unverified.length > 0 ? 'Try deleting again' : 'Delete sample Jira work items'}
           </Button>
         </Inline>
@@ -128,7 +144,7 @@ const SampleWorkItems = ({ record, busy, call, ask }) => {
         <Button
           appearance="primary"
           isDisabled={busy || !project}
-          onClick={() => call('createSampleIssues', { projectId: project.value })}
+          onClick={() => call('createSampleIssues', { projectId: project.value, testIds: planned.map((target) => target.testId) })}
         >
           Create
         </Button>

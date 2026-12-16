@@ -61,7 +61,11 @@ export const ChangeControls = ({ record, change, onChange }) => {
   const component = record.components.find((candidate) => candidate.id === change.componentId);
   const toOption = ({ id, name, currentRevision }) => ({ value: id, label: `${name} (${currentRevision})` });
   const registered = [component.currentRevision, ...component.candidateRevisions];
-  const revisions = registered.includes(change.targetRevision) ? registered : [...registered, change.targetRevision];
+  const selected = resolveRevision(component, change.targetRevision);
+  const revisions =
+    selected.status !== 'ok' || registered.includes(selected.revision) ? registered : [...registered, selected.revision];
+  // An edit can leave the selected revision ambiguous. Then the page shows this question instead of results.
+  const question = ambiguous ?? (selected.status === 'ambiguous' ? { typed: change.targetRevision, candidates: selected.candidates } : null);
   const choose = (targetRevision) => {
     setAmbiguous(null);
     onChange({ componentId: component.id, targetRevision });
@@ -119,12 +123,12 @@ export const ChangeControls = ({ record, change, onChange }) => {
           <Button onClick={applyCustom} isDisabled={!custom.trim()}>Try</Button>
         </Inline>
       </Inline>
-      {ambiguous && (
-        <SectionMessage appearance="warning" title={`"${ambiguous.typed}" matches several revisions`}>
+      {question && (
+        <SectionMessage appearance="warning" title={`"${question.typed}" matches several revisions`}>
           <Stack space="space.100">
             <Text>They differ only in upper and lower case. Choose the one you mean.</Text>
             <ButtonGroup label="Matching revisions">
-              {ambiguous.candidates.map((revision) => (
+              {question.candidates.map((revision) => (
                 <Button key={revision} onClick={() => choose(revision)}>{`Use ${revision}`}</Button>
               ))}
             </ButtonGroup>

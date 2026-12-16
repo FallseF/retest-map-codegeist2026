@@ -1,9 +1,11 @@
-/** One block per finding of the independent review of commit 01daab9. */
+/** One block per finding of the independent reviews: first of commit 01daab9, then of b676975. */
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_PAYLOAD_BYTES, type PreviewSuccess } from '../src/actions/previewRetest';
 import { evaluateRetest } from '../src/engine';
 import { editStored, forge, storedValue } from './support/fakeForge';
-import { ALICE, BOB, call, callAction, callOk, openCase, secondProcess } from './support/invoke';
+import {
+  ALICE, BOB, call, callAction, callOk, createSamples, deleteSamples, listShown, openCase, planShown, secondProcess, tryCreateSamples,
+} from './support/invoke';
 import { buildLargeJapaneseCase } from './support/large';
 import { Page } from './support/page';
 
@@ -26,7 +28,19 @@ const loadDemoPage = async (): Promise<Page> => {
   await page.click('Load Realistic Demo Scenario');
   return page;
 };
-const createSamples = (): Promise<any> => callOk(ALICE, 'createSampleIssues', { projectId: '20001' });
+/** Creates five work items in Jira and loses the answer, so that only the saved plan knows about them. */
+const loseCreationAnswer = async (): Promise<string[]> => {
+  forge.faults = [{ path: BULK, answer: 'network', afterEffect: true }];
+  await tryCreateSamples(ALICE);
+  forge.faults = [];
+  return [...forge.issues.keys()];
+};
+const startedMinutesAgo = (minutes: number): void =>
+  editStored(DEMO_KEY, (stored) => { stored.sampleOperation.startedAt = new Date(Date.now() - minutes * 60_000).toISOString(); });
+const stopLooking = async (): Promise<any> => {
+  const { version, sampleOperation } = await openCase(ALICE);
+  return call(ALICE, 'dismissSampleOperation', { version, testIds: sampleOperation!.targets.map((target) => target.testId) });
+};
 const linkVisual = async (): Promise<string> => {
   const issue = forge.addIssue({ key: 'LAB-700' });
   await callOk(ALICE, 'loadDemo');
@@ -284,13 +298,13 @@ describe('P0-5: simultaneous requests', () => {
   });
 
   it.each(['one process', 'two processes'])('sample work items are created once, in %s, and all can be deleted', async (where) => {
-    await callOk(ALICE, 'loadDemo');
+    const { case: shown } = await callOk(ALICE, 'loadDemo');
     const other = where === 'one process' ? call : await secondProcess();
-    const answers = await Promise.all([call(ALICE, 'createSampleIssues', { projectId: '20001' }), other(ALICE, 'createSampleIssues', { projectId: '20001' })]);
-    expect(answers.every((answer) => answer.ok)).toBe(true);
+    const answers = await Promise.all([call, other].map((send) => send(ALICE, 'createSampleIssues', planShown(shown))));
+    expect(answers.map((answer) => answer.error?.code).sort()).toEqual(['CASE_CHANGED', undefined]);
     expect(forge.issues.size).toBe(5);
     expect((await openCase(ALICE)).createdIssues).toHaveLength(5);
-    await callOk(ALICE, 'deleteSampleIssues');
+    await deleteSamples(ALICE);
     expect(forge.issues.size).toBe(0);
   });
 
@@ -301,11 +315,11 @@ describe('P0-5: simultaneous requests', () => {
     forge.optionalFields = optionalFields;
     await callOk(ALICE, 'loadDemo');
     forge.faults = [{ path: BULK, answer: 'network', afterEffect: true }];
-    expect(await call(ALICE, 'createSampleIssues', { projectId: '20001' })).toMatchObject({ ok: false, error: { code: 'JIRA_OUTCOME_UNKNOWN' } });
+    expect(await tryCreateSamples(ALICE)).toMatchObject({ ok: false, error: { code: 'JIRA_OUTCOME_UNKNOWN' } });
     forge.faults = [];
     expect((await openCase(ALICE)).sampleOperation!.targets).toHaveLength(5);
 
-    expect((await createSamples()).message).toContain('has not finished');
+    expect((await createSamples(ALICE)).message).toContain('has not finished');
     expect(forge.issues.size).toBe(5);
     expect(await call(ALICE, 'deleteCase', { caseId: DEMO })).toMatchObject({ ok: false, error: { code: 'CLEANUP_REQUIRED' } });
 
@@ -314,7 +328,7 @@ describe('P0-5: simultaneous requests', () => {
     expect(record.sampleOperation).toBeUndefined();
     expect(record.changeIssue.key).toBe('LAB-1');
     expect(record.tests.map((test: any) => test.issue.key)).toEqual(['LAB-2', 'LAB-3', 'LAB-4', 'LAB-5']);
-    await callOk(ALICE, 'deleteSampleIssues');
+    await deleteSamples(ALICE);
     expect(forge.issues.size).toBe(0);
   });
 
@@ -325,7 +339,7 @@ describe('P0-5: simultaneous requests', () => {
     forge.optionalFields = optionalFields;
     await callOk(ALICE, 'loadDemo');
     forge.faults = [{ path: BULK, answer: 'network', afterEffect: true }];
-    await call(ALICE, 'createSampleIssues', { projectId: '20001' });
+    await tryCreateSamples(ALICE);
     forge.faults = [];
     const [, original] = [...forge.issues.values()];
     const { key: _key, id: _id, ...copy } = original!;
@@ -336,27 +350,26 @@ describe('P0-5: simultaneous requests', () => {
       forge.addIssue({ ...copy, key: 'LAB-904', created: new Date(Date.now() + 600_000).toISOString() }),
       forge.addIssue({ ...copy, key: 'LAB-903', summary: `CLONE - ${copy.summary}` }),
     ];
-    editStored(DEMO_KEY, (stored) => { stored.sampleOperation.startedAt = new Date(Date.now() - 125_000).toISOString(); });
     const { case: record } = await callOk(ALICE, 'reconcileSampleIssues');
     expect(record.createdIssues.map((issue: any) => issue.key)).toEqual(['LAB-1', 'LAB-3', 'LAB-4', 'LAB-5']);
-    await callOk(ALICE, 'deleteSampleIssues');
+    expect(record.sampleOperation.targets.map((target: any) => target.number)).toEqual([2]);
+    await deleteSamples(ALICE);
     expect([...forge.issues.values()]).toEqual(lookalikes);
   });
 
   it('takes neither of two work items that fit equally well, and names them', async () => {
     await callOk(ALICE, 'loadDemo');
     forge.faults = [{ path: BULK, answer: 'network', afterEffect: true }];
-    await call(ALICE, 'createSampleIssues', { projectId: '20001' });
+    await tryCreateSamples(ALICE);
     forge.faults = [];
     const [, original] = [...forge.issues.values()];
     const { id: _id, ...copy } = original!;
     const twin = forge.addIssue({ ...copy, key: 'LAB-901' });
-    editStored(DEMO_KEY, (stored) => { stored.sampleOperation.startedAt = new Date(Date.now() - 125_000).toISOString(); });
     const { case: record, message, needsAttention } = await callOk(ALICE, 'reconcileSampleIssues');
     expect(record.createdIssues.map((issue: any) => issue.key)).toEqual(['LAB-1', 'LAB-3', 'LAB-4', 'LAB-5']);
     expect(message).toContain('LAB-2 and LAB-901 look the same, so this app does not track them.');
     expect(needsAttention).toBe(true);
-    await callOk(ALICE, 'deleteSampleIssues');
+    await deleteSamples(ALICE);
     expect([...forge.issues.keys()]).toEqual([original!.id, twin.id]);
   });
 
@@ -368,7 +381,7 @@ describe('P0-5: simultaneous requests', () => {
       if (key === `${DEMO_KEY}:v:3`) throw new Error('storage unavailable');
       return set(key, value);
     });
-    expect(await call(ALICE, 'createSampleIssues', { projectId: '20001' })).toMatchObject({ ok: false, error: { code: 'UNEXPECTED' } });
+    expect(await tryCreateSamples(ALICE)).toMatchObject({ ok: false, error: { code: 'UNEXPECTED' } });
     broken.mockRestore();
     expect(forge.issues.size).toBe(5);
     expect((await callOk(ALICE, 'reconcileSampleIssues')).case.createdIssues).toHaveLength(5);
@@ -377,30 +390,31 @@ describe('P0-5: simultaneous requests', () => {
   it('waits for the search index before it allows a second attempt', async () => {
     await callOk(ALICE, 'loadDemo');
     forge.faults = [{ path: BULK, answer: 502, afterEffect: true }];
-    await call(ALICE, 'createSampleIssues', { projectId: '20001' });
+    await tryCreateSamples(ALICE);
     forge.faults = [];
     for (const id of forge.issues.keys()) forge.unindexed.add(id);
     const early = await callOk(ALICE, 'reconcileSampleIssues');
-    expect(early.message).toContain('Check again in two minutes');
+    expect(early.message).toContain('Found 0 work items. 5 not confirmed yet.');
     expect(early.case.sampleOperation).toBeDefined();
     forge.unindexed.clear();
     expect((await callOk(ALICE, 'reconcileSampleIssues')).case.createdIssues).toHaveLength(5);
   });
 
-  it('clears the way when Jira created nothing', async () => {
+  it('clears the way when Jira created nothing and the user says so', async () => {
     await callOk(ALICE, 'loadDemo');
     forge.faults = [{ path: BULK, answer: 'network' }];
-    await call(ALICE, 'createSampleIssues', { projectId: '20001' });
+    await tryCreateSamples(ALICE);
     forge.faults = [];
-    editStored(DEMO_KEY, (stored) => { stored.sampleOperation.startedAt = new Date(Date.now() - 180_000).toISOString(); });
-    expect((await callOk(ALICE, 'reconcileSampleIssues')).message).toContain('You can create the sample work items again');
-    expect((await createSamples()).case.createdIssues).toHaveLength(5);
+    expect(await stopLooking()).toMatchObject({ ok: false, error: { message: expect.stringContaining('may still be creating them') } });
+    startedMinutesAgo(3);
+    expect((await stopLooking()).data.message).toBe('Stopped looking for 5 work items. Nothing was changed in Jira.');
+    expect((await createSamples(ALICE)).case.createdIssues).toHaveLength(5);
   });
 
   it('tracks what exists when Jira rejects one of the five', async () => {
     await callOk(ALICE, 'loadDemo');
     forge.rejectSummary = /Cyclic Fatigue/;
-    const { message, needsAttention, case: record } = await createSamples();
+    const { message, needsAttention, case: record } = await createSamples(ALICE);
     expect(message).toContain('Created 4 work items. 1 of 5 are missing. Jira rejected some: Simulated rejection.');
     expect(needsAttention).toBe(true);
     expect(record.tests.map((test: any) => test.issue?.key)).toEqual(['LAB-2', undefined, 'LAB-3', 'LAB-4']);
@@ -409,7 +423,7 @@ describe('P0-5: simultaneous requests', () => {
   it('drops the plan at once when Jira refuses the request', async () => {
     await callOk(ALICE, 'loadDemo');
     forge.faults = [{ path: BULK, answer: 400 }];
-    expect(await call(ALICE, 'createSampleIssues', { projectId: '20001' })).toMatchObject({ ok: false, error: { code: 'JIRA_UNAVAILABLE' } });
+    expect(await tryCreateSamples(ALICE)).toMatchObject({ ok: false, error: { code: 'JIRA_UNAVAILABLE' } });
     expect((await openCase(ALICE)).sampleOperation).toBeUndefined();
   });
 
@@ -429,11 +443,11 @@ describe('P0-5: simultaneous requests', () => {
 describe('P0-6: a 404 is not proof of deletion', () => {
   it('counts it separately, keeps it on the list, and deletes it once it is visible again', async () => {
     await callOk(ALICE, 'loadDemo');
-    const { case: created } = await createSamples();
+    const { case: created } = await createSamples(ALICE);
     const hidden = forge.issues.get(created.createdIssues[2].id)!;
     hidden.visibleTo = [BOB];
 
-    const first = await callOk(ALICE, 'deleteSampleIssues');
+    const first = await deleteSamples(ALICE);
     expect(first.message).toContain('Deleted 4. Unverified (404 or not visible) 1: LAB-3.');
     expect([...forge.issues.keys()]).toEqual([hidden.id]);
     expect(first.case.createdIssues).toEqual([{ id: hidden.id, key: 'LAB-3', unverified: true }]);
@@ -441,14 +455,14 @@ describe('P0-6: a 404 is not proof of deletion', () => {
     expect(await call(ALICE, 'deleteCase', { caseId: DEMO })).toMatchObject({ ok: false, error: { code: 'CLEANUP_REQUIRED' } });
 
     delete hidden.visibleTo;
-    expect((await callOk(ALICE, 'deleteSampleIssues')).message).toBe('Deleted 1.');
+    expect((await deleteSamples(ALICE)).message).toBe('Deleted 1.');
     expect(forge.issues.size).toBe(0);
     expect((await openCase(ALICE)).createdIssues).toEqual([]);
   });
 
   it('stops tracking only after the user dismisses it on the page', async () => {
     await callOk(ALICE, 'loadDemo');
-    const { case: created } = await createSamples();
+    const { case: created } = await createSamples(ALICE);
     forge.issues.get(created.createdIssues[2].id)!.visibleTo = [BOB];
     const page = await Page.open(ALICE);
     await page.click('Delete sample Jira work items');
@@ -467,7 +481,7 @@ describe('P0-6: a 404 is not proof of deletion', () => {
 
   it('dismisses nothing that Jira has not answered with 404', async () => {
     await callOk(ALICE, 'loadDemo');
-    const { case: created } = await createSamples();
+    const { case: created } = await createSamples(ALICE);
     const issueIds = created.createdIssues.map((issue: any) => issue.id);
     expect(await call(ALICE, 'dismissUnverifiedIssues', { caseId: DEMO, issueIds })).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
     expect((await openCase(ALICE)).createdIssues).toHaveLength(5);
@@ -475,9 +489,9 @@ describe('P0-6: a 404 is not proof of deletion', () => {
 
   it('keeps everything when Jira cannot be reached', async () => {
     await callOk(ALICE, 'loadDemo');
-    await createSamples();
+    await createSamples(ALICE);
     forge.faults = [{ path: /\/issue\/\d+$/, method: 'DELETE', answer: 'network' }];
-    const { case: record, message } = await callOk(ALICE, 'deleteSampleIssues');
+    const { case: record, message } = await deleteSamples(ALICE);
     expect(message).toContain('Deleted 0. Jira gave no clear answer');
     expect(record.createdIssues).toHaveLength(5);
   });
@@ -556,7 +570,7 @@ describe('P1-2: sample work items are announced and change nothing else', () => 
     const own = forge.addIssue({ key: 'LAB-800' });
     await callOk(ALICE, 'loadDemo');
     await callOk(ALICE, 'linkIssue', { caseId: DEMO, issueKey: 'LAB-800' });
-    const { message, case: record } = await createSamples();
+    const { message, case: record } = await createSamples(ALICE);
     expect(message).toContain('Created 4 work items. Not all Jira links were added: The change is LAB-800');
     expect(record.changeIssue).toEqual({ id: own.id, key: 'LAB-800' });
     expect(forge.requests.some((request) => request.path.endsWith('/issueLink'))).toBe(false);
@@ -570,7 +584,7 @@ describe('P1-2: sample work items are announced and change nothing else', () => 
       });
     addTests(50);
     const before = forge.requests.length;
-    expect(await call(ALICE, 'createSampleIssues', { projectId: '20001' })).toMatchObject({
+    expect(await tryCreateSamples(ALICE)).toMatchObject({
       ok: false, error: { code: 'INVALID_INPUT', message: expect.stringContaining('would create 51 work items') },
     });
     expect(forge.requests).toHaveLength(before);
@@ -581,13 +595,13 @@ describe('P1-2: sample work items are announced and change nothing else', () => 
 
     await callOk(ALICE, 'resetDemo');
     addTests(49);
-    expect((await createSamples()).case.createdIssues).toHaveLength(50);
+    expect((await createSamples(ALICE)).case.createdIssues).toHaveLength(50);
   });
 
   it('uses no other link type when Blocks is missing', async () => {
     forge.linkTypes = [{ id: '1', name: 'Relates', outward: 'relates to' }, { id: '3', name: 'Duplicate', outward: 'duplicates' }];
     await callOk(ALICE, 'loadDemo');
-    expect((await createSamples()).message).toBe('Created 5 work items. Not all Jira links were added: This site has no "Blocks" link type, and no other type was used instead.');
+    expect((await createSamples(ALICE)).message).toBe('Created 5 work items. Not all Jira links were added: This site has no "Blocks" link type, and no other type was used instead.');
     expect(forge.requests.some((request) => request.path.endsWith('/issueLink'))).toBe(false);
   });
 });
@@ -660,7 +674,7 @@ describe('P1-3: every answer of the action fits the limit', () => {
 describe('P1-4: the judge steps can be repeated', () => {
   it('reset returns to four passes without links, also after the work items are gone', async () => {
     await callOk(ALICE, 'loadDemo');
-    const { case: created } = await createSamples();
+    const { case: created } = await createSamples(ALICE);
     forge.issues.delete(created.createdIssues[1].id);
     expect(await reasonOf('bend-displacement')).toBe('SOURCE_UNREADABLE');
     const { case: reset } = await callOk(ALICE, 'resetDemo');
@@ -669,7 +683,7 @@ describe('P1-4: the judge steps can be repeated', () => {
     expect((await preview()).counts).toEqual({ total: 4, rerun: 2, reusable: 2, unknown: 0 });
 
     expect(reset.createdIssues).toHaveLength(5);
-    expect((await callOk(ALICE, 'deleteSampleIssues')).message).toContain('Deleted 4. Unverified (404 or not visible) 1');
+    expect((await deleteSamples(ALICE)).message).toContain('Deleted 4. Unverified (404 or not visible) 1');
     expect(forge.issues.size).toBe(0);
   });
 
@@ -745,7 +759,7 @@ describe('P1-4: the judge steps can be repeated', () => {
 describe('P1-5: related work items survive a failing detail lookup', () => {
   it.each(['network', 500, 403] as const)('reads the Jira links when bulkfetch fails with %s', async (answer) => {
     await callOk(ALICE, 'loadDemo');
-    await createSamples();
+    await createSamples(ALICE);
     const extra = forge.addIssue({ key: 'LAB-50' });
     forge.graphAnswers = [() => new Response(JSON.stringify({
       data: { jiraWorkItemHierarchy: { edges: [{ node: { id: `ari:cloud:jira:site:issue/${extra.id}` } }], pageInfo: { hasNextPage: false } } },
@@ -755,5 +769,243 @@ describe('P1-5: related work items survive a failing detail lookup', () => {
     expect(result.source).toBe('Jira REST fallback');
     expect(result.note).toContain('the details of its work items could not be read');
     expect(result.issues.map((issue: any) => issue.key)).toEqual(['LAB-2', 'LAB-3', 'LAB-4', 'LAB-5']);
+  });
+});
+
+describe('b676975-1: the page follows a revision that an edit respelled', () => {
+  const saveFixture = (candidateRevisions: string[]): Promise<any> =>
+    callOk(ALICE, 'saveComponent', { caseId: DEMO, id: 'fixture', name: 'Fixture', currentRevision: 'F1', candidateRevisions });
+
+  it('shows the new Fail after F2 became f2', async () => {
+    const page = await loadDemoPage();
+    await page.click('F1 -> F2');
+    await page.click('Record Pass under F2', page.row(IMPACT, 'Bend Displacement Test'));
+    await page.click('Edit', page.row('Components', 'Fixture'));
+    await page.type('component-candidates', 'f2');
+    await page.click('Save');
+    expect(page.text()).toContain('Fixture: F1 -> f2');
+    expect(() => page.button('F1 -> F2')).toThrow();
+
+    await page.click('Inspect', page.row(IMPACT, 'Bend Displacement Test'));
+    await page.click('Record New Fail');
+    expect(storedValue(DEMO_KEY).evidence.at(-1).snapshot).toContainEqual({ componentId: 'fixture', revision: 'f2' });
+    expect(await reasonOf('bend-displacement', { componentId: 'fixture', targetRevision: 'F2' })).toBe('LATEST_FAILED');
+    expect(page.table(IMPACT).find((row) => row.test!.startsWith('Bend Displacement'))!.verdict).toBe('RERUN');
+  });
+
+  it('shows no verdicts and records nothing while the selected revision is ambiguous', async () => {
+    const page = await loadDemoPage();
+    await page.type('custom-revision', 'Ab');
+    await page.click('Try');
+    expect(page.text()).toContain('Fixture: F1 -> Ab');
+    await saveFixture(['ab', 'AB']);
+    await page.click('Record New Pass');
+    expect(page.text()).toContain('changed in another tab');
+    expect(page.text()).toContain('"Ab" matches several revisions');
+    expect(() => page.table(IMPACT)).toThrow();
+    expect(page.all('Button').filter((node) => page.text(node).startsWith('Record'))).toEqual([]);
+    expect((await openCase(ALICE)).evidence).toHaveLength(4);
+    await page.click('Use AB');
+    expect(page.text()).toContain('Fixture: F1 -> AB');
+    await page.click('Record New Pass');
+    expect((await openCase(ALICE)).evidence.at(-1)!.snapshot).toContainEqual({ componentId: 'fixture', revision: 'AB' });
+  });
+});
+
+describe('b676975-2: a late write of the main key cannot bring an old version back', () => {
+  const record = (send: typeof call, result: string): Promise<any> =>
+    send(ALICE, 'recordEvidence', { caseId: DEMO, testId: 'bend-displacement', result, ...F2 });
+
+  it.each([11, 40])('keeps the newest Fail when the writer of version 2 finishes after %i more versions', async (later) => {
+    await callOk(ALICE, 'loadDemo');
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let reached = (): void => undefined;
+    const waiting = new Promise<void>((resolve) => { reached = resolve; });
+    forge.beforeSet = (key, value) => {
+      if (key !== DEMO_KEY || value.version !== 2) return undefined;
+      reached();
+      return held;
+    };
+    const slow = record(call, 'Pass');
+    await waiting;
+    const other = await secondProcess();
+    for (let count = 1; count < later; count += 1) expect((await record(other, 'Pass')).ok).toBe(true);
+    expect((await record(other, 'Fail')).ok).toBe(true);
+    const newest = later + 2;
+
+    // The moment the old write lands, before its writer can look again.
+    const stale = JSON.stringify({ version: 2, value: JSON.parse(forge.storage.get(`${DEMO_KEY}:v:1`)!).value, writer: 'slow' });
+    const main = forge.storage.get(DEMO_KEY)!;
+    forge.storage.set(DEMO_KEY, stale);
+    expect((await openCase(ALICE)).version).toBe(newest);
+    expect(await reasonOf('bend-displacement')).toBe('LATEST_FAILED');
+    forge.storage.set(DEMO_KEY, main);
+
+    release();
+    expect((await slow).ok).toBe(true);
+    expect(JSON.parse(forge.storage.get(DEMO_KEY)!).version).toBe(newest);
+    expect((await openCase(ALICE)).evidence).toHaveLength(4 + 1 + later);
+    expect(await reasonOf('bend-displacement')).toBe('LATEST_FAILED');
+  });
+
+  it('keeps every version key claimed, but only the newest ten with content', async () => {
+    await callOk(ALICE, 'loadDemo');
+    for (let count = 0; count < 14; count += 1) await record(call, 'Pass');
+    const versions = Array.from({ length: 15 }, (_, index) => JSON.parse(forge.storage.get(`${DEMO_KEY}:v:${index + 1}`)!));
+    expect(versions.map((stored) => stored.value === null)).toEqual(versions.map((_, index) => index < 5));
+  });
+});
+
+describe('b676975-3: recovery keeps targets with the same name apart', () => {
+  const withSameNames = async (): Promise<void> => {
+    await callOk(ALICE, 'loadDemo');
+    editStored(DEMO_KEY, (stored) => { stored.tests[0].name = stored.title; stored.tests[1].name = stored.title; });
+  };
+
+  it.each([
+    ['as labels', ['description', 'labels']],
+    ['in the summary', ['description']],
+  ])('gives every target its own work item, with the numbers %s', async (_name, optionalFields) => {
+    forge.optionalFields = optionalFields;
+    await withSameNames();
+    const ids = await loseCreationAnswer();
+    const { case: record } = await callOk(ALICE, 'reconcileSampleIssues');
+    expect([record.changeIssue.id, ...record.tests.map((test: any) => test.issue.id)]).toEqual(ids);
+    expect(record.createdIssues.map((issue: any) => issue.id)).toEqual(ids);
+  });
+
+  it('does not use the work item of one target for another that is missing', async () => {
+    await withSameNames();
+    const ids = await loseCreationAnswer();
+    forge.unindexed.add(ids[0]!);
+    const { case: record } = await callOk(ALICE, 'reconcileSampleIssues');
+    expect(record.changeIssue).toBeUndefined();
+    expect(record.tests.map((test: any) => test.issue.id)).toEqual(ids.slice(1));
+    expect(record.sampleOperation.targets.map((target: any) => target.testId)).toEqual([null]);
+  });
+
+  it('leaves out a work item that carries the numbers of two targets', async () => {
+    forge.optionalFields = ['labels'];
+    await withSameNames();
+    const ids = await loseCreationAnswer();
+    const mixed = forge.issues.get(ids[1]!)!;
+    mixed.labels!.push(forge.issues.get(ids[0]!)!.labels![1]!);
+    const { case: record } = await callOk(ALICE, 'reconcileSampleIssues');
+    expect(record.createdIssues.map((issue: any) => issue.id)).toEqual(ids.filter((id) => id !== mixed.id));
+    await deleteSamples(ALICE);
+    expect([...forge.issues.values()]).toEqual([mixed]);
+  });
+
+  it('asks Jira again when the answer does not account for every target', async () => {
+    await callOk(ALICE, 'loadDemo');
+    forge.dropFromAnswer = 1;
+    expect(await tryCreateSamples(ALICE)).toMatchObject({ ok: false, error: { code: 'JIRA_OUTCOME_UNKNOWN' } });
+    expect((await callOk(ALICE, 'reconcileSampleIssues')).case.createdIssues).toHaveLength(5);
+  });
+});
+
+describe('b676975-4: recovery stays open until everything is confirmed', () => {
+  it('still finds the fifth work item long after the first check', async () => {
+    await callOk(ALICE, 'loadDemo');
+    const ids = await loseCreationAnswer();
+    startedMinutesAgo(3);
+    for (const issue of forge.issues.values()) issue.created = new Date(Date.now() - 180_000).toISOString();
+    forge.unindexed.add(ids[4]!);
+    const first = await callOk(ALICE, 'reconcileSampleIssues');
+    expect(first).toMatchObject({ needsAttention: true, message: expect.stringContaining('Found 4 work items. 1 not confirmed yet.') });
+    expect(first.case.sampleOperation.targets).toHaveLength(1);
+    expect((await createSamples(ALICE)).message).toContain('has not finished');
+
+    startedMinutesAgo(3);
+    forge.unindexed.clear();
+    const second = await callOk(ALICE, 'reconcileSampleIssues');
+    expect(second).toMatchObject({ needsAttention: false, message: 'Found 1 work item.' });
+    expect(second.case.sampleOperation).toBeUndefined();
+    await deleteSamples(ALICE);
+    expect(forge.issues.size).toBe(0);
+  });
+
+  it('adds each Jira link once, also when the change is found last', async () => {
+    await callOk(ALICE, 'loadDemo');
+    const ids = await loseCreationAnswer();
+    forge.unindexed.add(ids[0]!).add(ids[2]!);
+    expect((await callOk(ALICE, 'reconcileSampleIssues')).message).toContain('The change has no work item yet.');
+    forge.unindexed.delete(ids[0]!);
+    await callOk(ALICE, 'reconcileSampleIssues');
+    forge.unindexed.clear();
+    await callOk(ALICE, 'reconcileSampleIssues');
+    expect(ids.slice(1).map((id) => forge.issues.get(id)!.blocks)).toEqual([[ids[0]], [ids[0]], [ids[0]], [ids[0]]]);
+  });
+
+  it('ends on the page only when the user stops looking', async () => {
+    const page = await loadDemoPage();
+    const ids = await loseCreationAnswer();
+    startedMinutesAgo(3);
+    for (const issue of forge.issues.values()) issue.created = new Date(Date.now() - 180_000).toISOString();
+    forge.unindexed.add(ids[4]!);
+    await page.click('Reset Demo');
+    await page.click('Check what was created');
+    await page.click('Check what was created');
+    expect(page.text()).toContain('Not confirmed: Visual Inspection.');
+    expect(page.text()).toContain('4 work items on the cleanup list');
+    await page.click('Stop looking for 1');
+    expect(page.text()).toContain('Stopped looking for 1 work item. Nothing was changed in Jira.');
+    expect(page.text()).not.toContain('did not finish');
+    expect((await openCase(ALICE)).createdIssues).toHaveLength(4);
+  });
+});
+
+describe('b676975-5: an old tab creates and deletes nothing it does not show', () => {
+  const jiraWrites = (): number => forge.requests.filter(({ method, path }) => method === 'DELETE' || BULK.test(path)).length;
+  const refusal = { ok: false, error: { code: 'CASE_CHANGED', message: expect.stringContaining('updated in another tab') } };
+
+  it('does not delete work items that were created after the tab was loaded', async () => {
+    await callOk(ALICE, 'loadDemo');
+    const page = await Page.open(ALICE);
+    await createSamples(ALICE);
+    await page.click('Reset Demo');
+    expect(page.text()).toContain('LAB-1, LAB-2, LAB-3, LAB-4, LAB-5');
+    await deleteSamples(ALICE);
+    await createSamples(ALICE);
+    const before = jiraWrites();
+    await page.click('Delete sample Jira work items');
+    expect(jiraWrites()).toBe(before);
+    expect(forge.issues.size).toBe(5);
+    expect(page.text()).toContain('updated in another tab');
+    expect(page.text()).toContain('LAB-6, LAB-7, LAB-8, LAB-9, LAB-10');
+    await page.click('Delete sample Jira work items');
+    expect(forge.issues.size).toBe(0);
+  });
+
+  it('does not create more work items than the tab listed', async () => {
+    const page = await loadDemoPage();
+    await page.click('Create sample Jira work items...');
+    await page.choose('sample-project', { value: '20001' });
+    expect(page.text()).toContain('Creates 5 work items:');
+    await callOk(ALICE, 'saveTest', { caseId: DEMO, name: 'Leak Test', dependsOn: ['fixture'], procedureRevision: 'v1' });
+    await page.click('Create');
+    expect(jiraWrites()).toBe(0);
+    expect((await openCase(ALICE)).sampleOperation).toBeUndefined();
+    expect(page.text()).toContain('updated in another tab');
+    expect(page.text()).toContain('Creates 6 work items:');
+    await page.click('Create');
+    expect(forge.issues.size).toBe(6);
+  });
+
+  it('refuses a missing or different version or list', async () => {
+    await callOk(ALICE, 'loadDemo');
+    const plan = planShown(await openCase(ALICE)) as any;
+    for (const payload of [{ projectId: '20001' }, { ...plan, version: undefined }, { ...plan, version: plan.version - 1 }, { ...plan, testIds: plan.testIds.slice(1) }]) {
+      expect(await call(ALICE, 'createSampleIssues', payload)).toMatchObject(refusal);
+    }
+    expect(jiraWrites()).toBe(0);
+    await createSamples(ALICE);
+    const list = listShown(await openCase(ALICE)) as any;
+    for (const payload of [{}, { ...list, version: undefined }, { ...list, version: list.version - 1 }, { ...list, issueKeys: list.issueKeys.slice(1) }]) {
+      expect(await call(ALICE, 'deleteSampleIssues', payload)).toMatchObject(refusal);
+    }
+    expect(forge.issues.size).toBe(5);
+    expect(jiraWrites()).toBe(1);
   });
 });

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PreviewSuccess } from '../src/actions/previewRetest';
 import { evaluateRetest } from '../src/engine';
 import { editStored, forge } from './support/fakeForge';
-import { ALICE, BOB, call, callAction, callOk, openCase } from './support/invoke';
+import { ALICE, BOB, call, callAction, callOk, createSamples, deleteSamples, openCase } from './support/invoke';
 
 const F2 = { componentId: 'fixture', targetRevision: 'F2' };
 
@@ -288,23 +288,23 @@ describe('Jira work items', () => {
     await callOk(ALICE, 'loadDemo');
     const { projects } = await callOk(ALICE, 'listProjects');
     expect(projects).toEqual([{ id: '20001', key: 'LAB', name: 'Soft Robotics Lab' }]);
-    const view = await callOk(ALICE, 'createSampleIssues', { projectId: projects[0].id });
+    const view = await createSamples(ALICE);
     expect(forge.issues.size).toBe(5);
     const bulk = forge.requests.find((request) => request.path === '/rest/api/3/issue/bulk')!;
     expect(new Set((bulk.body as any).issueUpdates.map((item: any) => item.fields.issuetype.id))).toEqual(new Set(['90003']));
     expect(view.case.changeIssue.key).toBe('LAB-1');
     expect(view.case.tests.map((test: any) => test.issue.key)).toEqual(['LAB-2', 'LAB-3', 'LAB-4', 'LAB-5']);
-    await callOk(ALICE, 'createSampleIssues', { projectId: projects[0].id });
+    await createSamples(ALICE);
     expect(forge.issues.size).toBe(5);
   });
 
   it('cleanup deletes only work items the app created', async () => {
     const own = forge.addIssue({ key: 'LAB-900' });
     await callOk(ALICE, 'loadDemo');
-    const { case: created } = await callOk(ALICE, 'createSampleIssues', { projectId: '20001' });
+    const { case: created } = await createSamples(ALICE);
     await callOk(ALICE, 'unlinkIssue', { caseId: 'ECO-104', version: created.version, testId: 'visual-inspection' });
     await link(ALICE, 'visual-inspection', 'LAB-900');
-    const cleaned = await callOk(ALICE, 'deleteSampleIssues');
+    const cleaned = await deleteSamples(ALICE);
     expect([...forge.issues.keys()]).toEqual([own.id]);
     expect(cleaned.case.createdIssues).toEqual([]);
     expect(cleaned.case.changeIssue).toBeUndefined();
@@ -313,9 +313,9 @@ describe('Jira work items', () => {
 
   it('keeps track of a work item Jira refuses to delete', async () => {
     await callOk(ALICE, 'loadDemo');
-    const view = await callOk(ALICE, 'createSampleIssues', { projectId: '20001' });
+    const view = await createSamples(ALICE);
     forge.undeletable.add(view.case.createdIssues[0].id);
-    const cleaned = await callOk(ALICE, 'deleteSampleIssues');
+    const cleaned = await deleteSamples(ALICE);
     expect(cleaned.case.createdIssues).toHaveLength(1);
     expect(cleaned.message).toContain('did not allow deleting LAB-1');
     expect(await call(ALICE, 'deleteCase', { caseId: 'ECO-104' })).toMatchObject({ ok: false, error: { code: 'CLEANUP_REQUIRED' } });
@@ -331,7 +331,7 @@ describe('related work items', () => {
 
   const prepare = async (): Promise<void> => {
     await callOk(ALICE, 'loadDemo');
-    await callOk(ALICE, 'createSampleIssues', { projectId: '20001' });
+    await createSamples(ALICE);
   };
   const find = (): Promise<any> => callOk(ALICE, 'findRelated', { caseId: 'ECO-104' });
 

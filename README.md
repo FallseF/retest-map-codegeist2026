@@ -79,9 +79,11 @@ A typed revision is matched to the registered ones without regard to case, by on
 
 ## Saving and cleanup
 
-Forge can run two invocations for one person at the same time. Within a process, writes run one after another per account. Across processes, each version of a case is first written to its own key with the KVS policy `FAIL_IF_EXISTS`. Two writers that started from the same version cannot both succeed: the second one is told that the case changed, or repeats its edit on the new version.
+Forge can run two invocations for one person at the same time. Within a process, writes run one after another per account. Across processes, each version of a case is first written to its own key with the KVS policy `FAIL_IF_EXISTS`. Two writers that started from the same version cannot both succeed: the second one is told that the case changed, or repeats its edit on the new version. Version keys are never deleted. Once a version is ten saves old, its content is replaced by a pointer to a newer one, so a reader that starts from an outdated copy still reaches the newest version.
 
-Before the app creates sample work items, it saves the plan with a marker, and the marker goes onto each work item. If the answer from Jira is lost, **Check what was created** finds them by that marker. Others can copy a marker, so the creator, the creation time and the exact summary must match too before the app treats a work item as its own. A work item stays on the cleanup list until Jira confirms the deletion. A 404 can also mean that it is hidden, so it is listed as unverified until it can be deleted or the user dismisses it.
+Before the app creates sample work items, it saves the plan with a marker. The marker and a number for each target go onto the work items. If the answer from Jira is lost, **Check what was created** finds them again. Others can copy a marker, so the creator, the creation time, the number and the exact summary must match too before the app treats a work item as its own. What Jira does not show stays listed as not confirmed, however long ago the attempt was, until a later check finds it or you choose **Stop looking**.
+
+Creating and deleting sample work items only works from a page that shows the current state. If another tab changed the case, the app does nothing in Jira and asks you to reload. A work item stays on the cleanup list until Jira confirms the deletion. A 404 can also mean that it is hidden, so it is listed as unverified until it can be deleted or the user dismisses it.
 
 ## Layout
 

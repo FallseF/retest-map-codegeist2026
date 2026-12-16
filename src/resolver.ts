@@ -138,15 +138,28 @@ const handlers: Record<string, (call: Call) => Promise<object>> = {
   async createSampleIssues({ store, payload }) {
     const projectId = readText(payload, 'projectId', 'Project', 20);
     if (!/^\d+$/.test(projectId)) throw new AppError('INVALID_INPUT', 'Choose a project from the list.');
-    const { record, message, needsAttention } = await samples.createSampleIssues(store, projectId);
+    const { record, message, needsAttention } = await samples.createSampleIssues(store, projectId, {
+      version: payload.version,
+      targets: payload.testIds,
+    });
     return toView(store, record, message, needsAttention);
   },
-  async deleteSampleIssues({ store }) {
-    const { record, message, needsAttention } = await samples.deleteSampleIssues(store);
+  async deleteSampleIssues({ store, payload }) {
+    const { record, message, needsAttention } = await samples.deleteSampleIssues(store, {
+      version: payload.version,
+      targets: payload.issueKeys,
+    });
     return toView(store, record, message, needsAttention);
   },
   async reconcileSampleIssues({ store }) {
     const { record, message, needsAttention } = await samples.reconcileSampleIssues(store);
+    return toView(store, record, message, needsAttention);
+  },
+  async dismissSampleOperation({ store, payload }) {
+    const { record, message, needsAttention } = await samples.dismissSampleOperation(store, {
+      version: payload.version,
+      targets: payload.testIds,
+    });
     return toView(store, record, message, needsAttention);
   },
   async dismissUnverifiedIssues({ store, payload }) {

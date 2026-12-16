@@ -5,7 +5,7 @@ import ForgeReconciler, {
   Tabs, Text, Textfield, xcss,
 } from '@forge/react';
 import { invoke, rovo } from '@forge/bridge';
-import { evaluateRetest } from '../engine';
+import { evaluateRetest, resolveRevision } from '../engine';
 import { ChangeControls, SummaryStrip } from './ChangePanel';
 import { DetailPanel } from './DetailPanel';
 import { EditPanel } from './EditPanel';
@@ -25,10 +25,17 @@ const DEMO_PITCH = 'Change one fixture and see which passing tests still count, 
 /** @returns {Promise<any>} `{ ok: true, data }` or `{ ok: false, error }`, as built by the resolver. */
 const callResolver = (name, payload) => invoke(name, payload);
 
-/** Keeps the selected change if it still makes sense for the case, else starts at today's revisions. */
+/**
+ * Keeps the selected change if it still makes sense for the case, else starts at today's
+ * revisions. An edit may have respelled the selected revision, so it is resolved again, as
+ * it is when a result is saved.
+ */
 const settleChange = (record, change, isSameCase) => {
   const component = record.components.find((candidate) => candidate.id === change?.componentId);
-  if (isSameCase && component) return change;
+  if (isSameCase && component) {
+    const match = resolveRevision(component, change.targetRevision);
+    return match.status === 'ok' ? { componentId: component.id, targetRevision: match.revision } : change;
+  }
   const first = record.components[0];
   return first ? { componentId: first.id, targetRevision: first.currentRevision } : null;
 };
@@ -125,10 +132,12 @@ const App = () => {
   const record = view?.case ?? null;
   const jira = view?.jira ?? null;
 
+  const changed = record?.components.find((component) => component.id === change?.componentId);
+  /** Null while it is unclear what changes. Without it there is nothing to record a result against. */
   const evaluation = useMemo(() => {
-    if (!record || !change || !record.components.some((component) => component.id === change.componentId)) return null;
+    if (!changed || resolveRevision(changed, change.targetRevision).status !== 'ok') return null;
     return evaluateRetest(record, change, jira ?? {});
-  }, [record, change, jira]);
+  }, [record, changed, change, jira]);
 
   const selected =
     evaluation && (evaluation.tests.find((test) => test.testId === selectedId) ?? firstToInspect(evaluation.tests));
@@ -258,9 +267,10 @@ const App = () => {
         </Stack>
       )}
 
+      {changed && <ChangeControls record={record} change={change} onChange={changeTo} />}
+
       {record && evaluation && (
         <Stack space="space.300">
-          <ChangeControls record={record} change={change} onChange={changeTo} />
           <SummaryStrip evaluation={evaluation} />
           <JiraCheckNotice jira={jira} />
           <Inline space="space.300" rowSpace="space.300" alignBlock="start" grow="fill" shouldWrap>
@@ -292,7 +302,7 @@ const App = () => {
         </Stack>
       )}
 
-      {record && !evaluation && (
+      {record && !changed && (
         <SectionMessage appearance="information" title="Describe what your tests depend on">
           <Stack space="space.050">
             <Text>1. Add the components that can change, each with its current revision.</Text>

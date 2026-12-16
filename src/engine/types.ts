@@ -59,12 +59,18 @@ export interface SampleTarget {
   name: string;
 }
 
+/** The number is written on the work item, so that targets with the same name stay apart. */
+export interface NumberedTarget extends SampleTarget {
+  number: number;
+}
+
 /** Saved before Jira is asked to create anything, so that an interrupted attempt can be traced. */
 export interface SampleOperation {
   id: string;
   projectId: string;
   startedAt: string;
-  targets: SampleTarget[];
+  /** Targets whose work item is not confirmed yet. */
+  targets: NumberedTarget[];
 }
 
 export interface CaseRecord {
