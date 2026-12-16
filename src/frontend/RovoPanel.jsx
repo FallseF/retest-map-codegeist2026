@@ -1,0 +1,34 @@
+import React, { useState } from 'react';
+import { Button, CodeBlock, Heading, Inline, Stack, Text } from '@forge/react';
+import { rovoPrompt } from './shared';
+
+export const RovoPanel = ({ record, evaluation, busy, rovoEnabled, onAskRovo, ask }) => {
+  const [output, setOutput] = useState(null);
+  const { change } = evaluation;
+  const input = { caseId: record.id, componentId: change.componentId, targetRevision: change.toRevision };
+  const signature = JSON.stringify(input);
+  const runTool = async () => {
+    const result = await ask('previewTool', input);
+    if (result) setOutput({ signature, text: JSON.stringify(result, null, 2) });
+  };
+  return (
+    <Stack space="space.300">
+      <Stack space="space.100">
+        <Heading as="h3" size="small">Ask in Rovo Chat</Heading>
+        <Text color="color.text.subtle">The Retest Reviewer agent calls the same rules as this page. It can read your cases but not change them.</Text>
+        <CodeBlock language="text" text={rovoPrompt(record.id, change)} shouldWrapLongLines />
+        {rovoEnabled
+          ? <Inline><Button onClick={onAskRovo}>Ask Rovo</Button></Inline>
+          : <Text size="small">Rovo is not available on this site. Everything on this page works without it.</Text>}
+      </Stack>
+      <Stack space="space.100">
+        <Heading as="h3" size="small">Check the tool output</Heading>
+        <Text color="color.text.subtle">
+          Runs the preview-retest action, which the agent, the skill and the MCP server share, with the change selected above.
+        </Text>
+        <Inline><Button isDisabled={busy} onClick={runTool}>Run preview-retest</Button></Inline>
+        {output?.signature === signature && <CodeBlock language="json" text={output.text} />}
+      </Stack>
+    </Stack>
+  );
+};

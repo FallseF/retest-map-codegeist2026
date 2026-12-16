@@ -1,0 +1,96 @@
+app:
+  # `forge register` replaces this placeholder with the owner's app id.
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs24.x
+    architecture: arm64
+    memoryMB: 512
+  rovo:
+    tag: retest
+    description: Shows which tests must be rerun after a component changes revision
+    keywords:
+      - retest
+      - test evidence
+      - engineering change
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    # Only used by "Create sample work items" and its cleanup button.
+    - write:jira-work
+    # Optional: suggests related work items. The app falls back to Jira issue links.
+    - read:graph:issue:jira
+modules:
+  jira:globalPage:
+    - key: retest-map-page
+      title: Retest Map
+      resource: main
+      render: native
+      resolver:
+        function: resolver
+  action:
+    - key: preview-retest
+      name: Preview retest impact
+      function: preview-retest-fn
+      actionVerb: GET
+      description: Return which tests must be rerun if a component changes revision. Gives a verdict, reason code, dependency path and evidence for each test. Read-only.
+      inputs:
+        caseId:
+          title: Case ID
+          type: string
+          required: false
+          description: Retest Map case, for example ECO-104. Leave empty to use the case the user last opened.
+        componentId:
+          title: Component
+          type: string
+          required: true
+          description: Component that changes, for example fixture
+        targetRevision:
+          title: Target revision
+          type: string
+          required: true
+          description: Revision the component changes to, for example F2
+  rovo:skill:
+    - key: retest-review
+      source:
+        dir: skills/retest-review
+      dependencies:
+        tools:
+          - preview-retest
+  rovo:agent:
+    - key: retest-agent
+      name: Retest Reviewer
+      description: Explains which test results still count after a component changes revision
+      prompt: |
+        You help test engineers decide which recorded results still count after a component changes revision.
+
+        Always call preview-retest before you answer. Never answer from memory and never invent evidence.
+        If the user did not say which component changes, or to which revision, ask for that one thing.
+        If the user did not give a case ID, leave it empty. The tool uses the case they last opened.
+
+        Report the verdict exactly as the tool returns it: Rerun, Reusable or Unknown.
+        For every test you mention, give the reason code, the dependency path and the evidence ID.
+        Unknown is not a pass. Say what is missing.
+        If the tool returns notes, pass on the ones that affect the answer.
+        You cannot record results, approve a change or release a product. Point the user to Apps > Retest Map for that.
+      conversationStarters:
+        - Can I reuse the bend test after the fixture changes to F2?
+        - Which tests must I rerun if the camera changes to C2?
+        - Why does the fatigue test need a rerun after fixture F2?
+      actions:
+        - preview-retest
+      skills:
+        - retest-review
+  rovo:mcp:
+    - key: retest-mcp
+      name: Retest Map MCP
+      tools:
+        - preview-retest
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: preview-retest-fn
+      handler: index.previewRetest
+resources:
+  - key: main
+    path: src/frontend/index.jsx
