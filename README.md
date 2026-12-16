@@ -81,7 +81,7 @@ A typed revision is matched to the registered ones without regard to case, by on
 
 Forge can run two invocations for one person at the same time. Within a process, writes run one after another per account. Across processes, each version of a case is first written to its own key with the KVS policy `FAIL_IF_EXISTS`. Two writers that started from the same version cannot both succeed: the second one is told that the case changed, or repeats its edit on the new version.
 
-Before the app creates sample work items, it saves the plan with a marker, and the marker goes onto each work item. If the answer from Jira is lost, **Check what was created** finds them by that marker. A work item stays on the cleanup list until Jira confirms the deletion. A 404 can also mean that it is hidden, so it is listed as unverified until it can be deleted or the user dismisses it.
+Before the app creates sample work items, it saves the plan with a marker, and the marker goes onto each work item. If the answer from Jira is lost, **Check what was created** finds them by that marker. Others can copy a marker, so the creator, the creation time and the exact summary must match too before the app treats a work item as its own. A work item stays on the cleanup list until Jira confirms the deletion. A 404 can also mean that it is hidden, so it is listed as unverified until it can be deleted or the user dismisses it.
 
 ## Layout
 

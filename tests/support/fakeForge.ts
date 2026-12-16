@@ -6,6 +6,8 @@ export interface FakeIssue {
   summary: string;
   status: string;
   labels?: string[];
+  creator: string;
+  created: string;
   /** Accounts that may read it. Undefined means everyone. */
   visibleTo?: string[];
   blocks: string[];
@@ -71,7 +73,7 @@ export const forge = {
   },
   addIssue(issue: Partial<FakeIssue> & { key: string }): FakeIssue {
     const id = issue.id ?? String(10_000 + this.nextIssueNumber++);
-    const full: FakeIssue = { summary: issue.key, status: 'To Do', blocks: [], ...issue, id };
+    const full: FakeIssue = { summary: issue.key, status: 'To Do', blocks: [], creator: this.currentUser, created: new Date().toISOString(), ...issue, id };
     this.issues.set(id, full);
     return full;
   },
@@ -121,7 +123,7 @@ const findIssue = (idOrKey: string): FakeIssue | undefined =>
 const toJira = (issue: FakeIssue): object => ({
   id: issue.id,
   key: issue.key,
-  fields: { summary: issue.summary, labels: issue.labels ?? [], status: { name: issue.status, statusCategory: { key: issue.status === 'Done' ? 'done' : 'new' } } },
+  fields: { summary: issue.summary, labels: issue.labels ?? [], creator: { accountId: issue.creator }, created: issue.created, status: { name: issue.status, statusCategory: { key: issue.status === 'Done' ? 'done' : 'new' } } },
 });
 
 function answerJira(method: string, path: string, body: any): Response {
@@ -169,7 +171,7 @@ function answerJira(method: string, path: string, body: any): Response {
     return json(201, null);
   }
   if (pathname === '/rest/api/3/search/jql') {
-    const [, marker = ''] = body.jql.match(/^project = \d+ AND \(labels = "([a-z0-9-]+)" OR summary ~ "\\"\1\\""\)$/) ?? [];
+    const [, marker = ''] = body.jql.match(/^project = \d+ AND creator = currentUser\(\) AND \(labels = "([a-z0-9-]+)" OR summary ~ "\\"\1\\""\)$/) ?? [];
     if (!marker) return json(400, { errorMessages: [`Unexpected JQL ${body.jql}`] });
     const hits = [...forge.issues.values()].filter(
       (issue) => canRead(issue) && !forge.unindexed.has(issue.id) && (issue.labels?.includes(marker) || issue.summary.includes(marker)),

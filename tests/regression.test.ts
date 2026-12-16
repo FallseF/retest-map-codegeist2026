@@ -318,6 +318,30 @@ describe('P0-5: simultaneous requests', () => {
     expect(forge.issues.size).toBe(0);
   });
 
+  it.each([
+    ['as a label', ['description', 'labels']],
+    ['in the summary', ['description']],
+  ])('never adopts or deletes a work item that only copies the marker %s', async (_name, optionalFields) => {
+    forge.optionalFields = optionalFields;
+    await callOk(ALICE, 'loadDemo');
+    forge.faults = [{ path: BULK, answer: 'network', afterEffect: true }];
+    await call(ALICE, 'createSampleIssues', { projectId: '20001' });
+    forge.faults = [];
+    const [, original] = [...forge.issues.values()];
+    const { key: _key, id: _id, ...copy } = original!;
+    forge.issues.delete(original!.id);
+    const lookalikes = [
+      forge.addIssue({ ...copy, key: 'LAB-901', creator: BOB }),
+      forge.addIssue({ ...copy, key: 'LAB-902', created: '2026-01-01T00:00:00.000Z' }),
+      forge.addIssue({ ...copy, key: 'LAB-903', summary: `CLONE - ${copy.summary}` }),
+    ];
+    editStored(DEMO_KEY, (stored) => { stored.sampleOperation.startedAt = new Date(Date.now() - 180_000).toISOString(); });
+    const { case: record } = await callOk(ALICE, 'reconcileSampleIssues');
+    expect(record.createdIssues.map((issue: any) => issue.key)).toEqual(['LAB-1', 'LAB-3', 'LAB-4', 'LAB-5']);
+    await callOk(ALICE, 'deleteSampleIssues');
+    expect([...forge.issues.values()]).toEqual(lookalikes);
+  });
+
   it('recovers them after the result could not be saved', async () => {
     await callOk(ALICE, 'loadDemo');
     // The case is at version 1, the plan takes version 2, and the result would be version 3.

@@ -24,6 +24,8 @@ interface JiraIssue {
   fields?: {
     summary?: string;
     labels?: string[];
+    creator?: { accountId?: string };
+    created?: string;
     status?: { name?: string; statusCategory?: { key?: string } };
     parent?: JiraIssue;
     subtasks?: JiraIssue[];
@@ -179,7 +181,11 @@ const toDocument = (text: string): unknown => ({
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 });
 
-const SAMPLE_PREFIX = 'Retest Map sample';
+const summaryWithLabel = (name: string): string => `[Retest Map sample] ${name}`;
+const summaryWithMarker = (marker: string, name: string): string => `[Retest Map sample ${marker}] ${name}`;
+
+/** Forge and Jira clocks may differ a little. */
+const CLOCK_TOLERANCE_MS = 60_000;
 
 export interface SampleIssues {
   /** In the order of the requested names. Null where no work item exists. */
@@ -194,7 +200,6 @@ export interface SampleIssues {
  */
 export async function createSampleIssues(projectId: string, marker: string, names: readonly string[]): Promise<SampleIssues> {
   const type = await findSimpleIssueType(projectId);
-  const prefix = type.acceptsLabels ? `[${SAMPLE_PREFIX}]` : `[${SAMPLE_PREFIX} ${marker}]`;
   const { status, body } = await request(route`/rest/api/3/issue/bulk`, {
     method: 'POST',
     body: {
@@ -202,7 +207,7 @@ export async function createSampleIssues(projectId: string, marker: string, name
         fields: {
           project: { id: projectId },
           issuetype: { id: type.id },
-          summary: `${prefix} ${name}`,
+          summary: type.acceptsLabels ? summaryWithLabel(name) : summaryWithMarker(marker, name),
           ...(type.acceptsLabels ? { labels: [marker] } : {}),
           ...(type.acceptsDescription
             ? { description: toDocument('Synthetic record created by Retest Map. Delete it from the Retest Map page.') }
@@ -233,24 +238,43 @@ export async function createSampleIssues(projectId: string, marker: string, name
   };
 }
 
-/** Finds work items from an earlier attempt by their marker. Jira's search can lag behind by some seconds. */
-export async function findSampleIssues(projectId: string, marker: string, names: readonly string[]): Promise<SampleIssues> {
+export interface SampleAttempt {
+  projectId: string;
+  marker: string;
+  names: readonly string[];
+  startedAt: string;
+  /** Who started it. The app creates work items as this user, so Jira names them as the creator. */
+  accountId: string;
+}
+
+/**
+ * Finds work items from an earlier attempt. Jira's search can lag behind by some seconds.
+ *
+ * What is found here can later be deleted, and anyone who sees the marker in Jira can copy
+ * it. So the marker alone proves nothing: the creator and the creation time, which nobody
+ * can edit, and the exact summary have to match as well. That also rules out clones.
+ */
+export async function findSampleIssues({ projectId, marker, names, startedAt, accountId }: SampleAttempt): Promise<SampleIssues> {
   const { status, body } = await request(route`/rest/api/3/search/jql`, {
     method: 'POST',
     body: {
-      jql: `project = ${projectId} AND (labels = "${marker}" OR summary ~ "\\"${marker}\\"")`,
-      fields: ['summary', 'labels'],
+      jql: `project = ${projectId} AND creator = currentUser() AND (labels = "${marker}" OR summary ~ "\\"${marker}\\"")`,
+      fields: ['summary', 'labels', 'creator', 'created'],
       maxResults: 100,
     },
   });
   if (!succeeded(status)) throw failure(body, status);
-  // The text search is fuzzy, so only work items that really carry the marker count.
-  const marked = ((body as { issues?: JiraIssue[] }).issues ?? []).filter(
-    ({ fields }) => fields?.labels?.includes(marker) || fields?.summary?.includes(marker),
+  const earliest = Date.parse(startedAt) - CLOCK_TOLERANCE_MS;
+  const own = ((body as { issues?: JiraIssue[] }).issues ?? []).filter(
+    ({ fields }) => fields?.creator?.accountId === accountId && Date.parse(fields.created ?? '') >= earliest,
   );
   return {
     issues: names.map((name) => {
-      const match = marked.find(({ fields }) => fields?.summary?.endsWith(`] ${name}`));
+      const match = own.find(
+        ({ fields }) =>
+          fields?.summary === summaryWithMarker(marker, name) ||
+          (fields?.summary === summaryWithLabel(name) && fields.labels?.includes(marker)),
+      );
       return match ? { id: match.id, key: match.key } : null;
     }),
     problem: null,

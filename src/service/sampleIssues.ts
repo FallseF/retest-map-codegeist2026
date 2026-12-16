@@ -75,7 +75,13 @@ export async function reconcileSampleIssues(store: CaseStore): Promise<SampleIss
   const record = await store.require(DEMO_CASE_ID);
   const operation = record.sampleOperation;
   if (!operation) return { record, message: 'There is no unfinished attempt.', needsAttention: false };
-  const result = await jira.findSampleIssues(operation.projectId, markerOf(operation), namesOf(operation));
+  const result = await jira.findSampleIssues({
+    projectId: operation.projectId,
+    marker: markerOf(operation),
+    names: namesOf(operation),
+    startedAt: operation.startedAt,
+    accountId: store.accountId,
+  });
   const missing = result.issues.filter((issue) => issue === null).length;
   const settled = Date.now() - Date.parse(operation.startedAt) > SETTLE_MS;
   if (missing > 0 && !settled) {
