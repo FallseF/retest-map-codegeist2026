@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Box, Button, ButtonGroup, Code, Heading, Icon, Inline, Label, Lozenge, SectionMessage, Stack, Text, Textfield, xcss,
 } from '@forge/react';
@@ -55,18 +55,13 @@ const History = ({ records, nameOf, usedId }) => {
   );
 };
 
-export const DetailPanel = ({ record, evaluation, test, busy, onRecord, onAcceptProcedure }) => {
-  const [note, setNote] = useState('');
+export const DetailPanel = ({ record, evaluation, test, busy, note, onRecord, onAcceptProcedure }) => {
   const nameOf = (id) => record.components.find((component) => component.id === id)?.name ?? id;
   const history = record.evidence
     .filter((item) => item.testId === test.testId)
     .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt) || b.sequence - a.sequence);
   const deciding = history.find((item) => item.id === test.evidenceId);
   const canRecord = test.requiredRevisions.length > 0;
-  const submit = (result) => {
-    onRecord(test.testId, result, note.trim() || undefined);
-    setNote('');
-  };
   return (
     <Panel>
       <Stack space="space.100">
@@ -91,10 +86,14 @@ export const DetailPanel = ({ record, evaluation, test, busy, onRecord, onAccept
 
       {test.reasonCode === 'PROCEDURE_DRIFT' && deciding && (
         <SectionMessage appearance="warning" title="The test procedure changed after this Pass">
-          <Text>If you have checked the change and older results still apply, confirm it here.</Text>
-          <Button isDisabled={busy} onClick={() => onAcceptProcedure(test.testId, deciding.procedureRevision)}>
-            {`Accept ${deciding.procedureRevision} results`}
-          </Button>
+          <Stack space="space.100">
+            <Text>If you have checked the change and older results still apply, confirm it here.</Text>
+            <Inline>
+              <Button isDisabled={busy} onClick={() => onAcceptProcedure(test.testId, deciding.procedureRevision)}>
+                {`Accept ${deciding.procedureRevision} results`}
+              </Button>
+            </Inline>
+          </Stack>
         </SectionMessage>
       )}
 
@@ -107,15 +106,15 @@ export const DetailPanel = ({ record, evaluation, test, busy, onRecord, onAccept
           <Box>
             <Label labelFor="evidence-note">Measured value or note (optional)</Label>
             <Textfield
-              key={`${test.testId}-${history.length}`}
               id="evidence-note"
               maxLength={300}
-              onChange={(event) => setNote(event.target.value)}
+              value={note.text}
+              onChange={(event) => note.set(event.target.value)}
             />
           </Box>
           <ButtonGroup label="Record a result">
-            <Button appearance="primary" isDisabled={busy} onClick={() => submit('Pass')}>Record New Pass</Button>
-            <Button isDisabled={busy} onClick={() => submit('Fail')}>Record New Fail</Button>
+            <Button appearance="primary" isDisabled={busy} onClick={() => onRecord(test.testId, 'Pass')}>Record New Pass</Button>
+            <Button isDisabled={busy} onClick={() => onRecord(test.testId, 'Fail')}>Record New Fail</Button>
           </ButtonGroup>
         </Stack>
       ) : (

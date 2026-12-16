@@ -1,12 +1,14 @@
 import Resolver from '@forge/resolver';
 import { previewForAccount } from './actions/previewRetest';
-import type { CaseRecord } from './engine';
+import { MAX_REVISION_LENGTH, type CaseRecord } from './engine';
 import { AppError } from './errors';
 import { listCreatableProjects } from './jira/client';
 import { findRelatedIssues } from './jira/related';
 import * as cases from './service/cases';
 import { readJiraFacts } from './service/jiraFacts';
+import * as samples from './service/sampleIssues';
 import { CaseStore } from './storage/caseStore';
+import { serialize } from './storage/serialize';
 import {
   readChoice,
   readIssueKey,
@@ -33,13 +35,14 @@ interface RequestContext {
 }
 
 /** The whole page state after a call: case list, open case, and live Jira details. */
-async function toView(store: CaseStore, record: CaseRecord | undefined, message?: string): Promise<object> {
+async function toView(store: CaseStore, record: CaseRecord | undefined, message?: string, needsAttention = false): Promise<object> {
   const index = await store.readIndex();
   return {
     cases: index.cases,
     case: record ?? null,
     jira: record ? await readJiraFacts(record) : null,
     message: message ?? null,
+    needsAttention,
   };
 }
 
@@ -79,7 +82,7 @@ const handlers: Record<string, (call: Call) => Promise<object>> = {
         ...(id ? { id } : {}),
         name: readText(payload, 'name', 'Component name', 80),
         currentRevision: readRevision(payload, 'currentRevision', 'Current revision'),
-        candidateRevisions: readTextList(payload, 'candidateRevisions', 'Candidate revisions', 20),
+        candidateRevisions: readTextList(payload, 'candidateRevisions', 'Candidate revisions', 20, MAX_REVISION_LENGTH),
         dependsOn: readTextList(payload, 'dependsOn', 'Dependencies'),
       }),
     );
@@ -135,12 +138,21 @@ const handlers: Record<string, (call: Call) => Promise<object>> = {
   async createSampleIssues({ store, payload }) {
     const projectId = readText(payload, 'projectId', 'Project', 20);
     if (!/^\d+$/.test(projectId)) throw new AppError('INVALID_INPUT', 'Choose a project from the list.');
-    const { record, message } = await cases.createSampleIssues(store, projectId);
-    return toView(store, record, message);
+    const { record, message, needsAttention } = await samples.createSampleIssues(store, projectId);
+    return toView(store, record, message, needsAttention);
   },
   async deleteSampleIssues({ store }) {
-    const { record, message } = await cases.deleteSampleIssues(store);
-    return toView(store, record, message);
+    const { record, message, needsAttention } = await samples.deleteSampleIssues(store);
+    return toView(store, record, message, needsAttention);
+  },
+  async reconcileSampleIssues({ store }) {
+    const { record, message, needsAttention } = await samples.reconcileSampleIssues(store);
+    return toView(store, record, message, needsAttention);
+  },
+  async dismissUnverifiedIssues({ store, payload }) {
+    const issueIds = readTextList(payload, 'issueIds', 'Work items', 100);
+    const { record, message, needsAttention } = await samples.dismissUnverifiedIssues(store, versionOf(payload), issueIds);
+    return toView(store, record, message, needsAttention);
   },
   async findRelated({ store, payload, cloudId }) {
     const record = await store.require(caseIdOf(payload));
@@ -154,22 +166,26 @@ const handlers: Record<string, (call: Call) => Promise<object>> = {
   },
 };
 
+/** Handlers that change nothing in storage. All others run one at a time per user. */
+const READ_ONLY = new Set(['open', 'listProjects', 'findRelated', 'previewTool']);
+
 /** Turns expected failures into values, so the page can show them instead of a generic crash. */
-function guard(handler: (call: Call) => Promise<object>) {
+function guard(name: string, handler: (call: Call) => Promise<object>) {
   return async (request: { payload?: Payload; context: RequestContext }): Promise<object> => {
     try {
       const { accountId, cloudId, installContext } = request.context;
       const store = new CaseStore(accountId);
-      return {
-        ok: true,
-        data: await handler({
+      const work = (): Promise<object> =>
+        handler({
           payload: request.payload ?? {},
           store,
-          accountId: accountId as string,
+          accountId: store.accountId,
           cloudId: installContext?.match(/^ari:cloud:jira::site\/(.+)$/)?.[1] ?? cloudId,
-        }),
-      };
+        });
+      return { ok: true, data: await (READ_ONLY.has(name) ? work() : serialize(store.accountId, work)) };
     } catch (error) {
+      // Forge asks the user for access when this error leaves the function. A value would hide it.
+      if (error instanceof AppError && error.code === 'JIRA_NOT_AUTHORIZED' && error.cause) throw error.cause;
       if (error instanceof AppError) return { ok: false, error: { code: error.code, message: error.message } };
       console.error('Resolver failed', error);
       return { ok: false, error: { code: 'UNEXPECTED', message: 'Something went wrong. Reload the page to see the saved state before repeating the step.' } };
@@ -178,7 +194,7 @@ function guard(handler: (call: Call) => Promise<object>) {
 }
 
 const resolver = new Resolver();
-for (const [name, handler] of Object.entries(handlers)) resolver.define(name, guard(handler) as never);
+for (const [name, handler] of Object.entries(handlers)) resolver.define(name, guard(name, handler) as never);
 
 export const resolverNames = Object.keys(handlers);
 export const handler = resolver.getDefinitions();

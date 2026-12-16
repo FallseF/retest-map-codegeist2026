@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import {
-  Box, Button, Heading, Inline, Label, SectionMessage, Select, Stack, Text, Textfield, xcss,
+  Box, Button, ButtonGroup, Heading, Inline, Label, SectionMessage, Select, Stack, Text, Textfield, xcss,
 } from '@forge/react';
+import { MAX_REVISION_LENGTH, resolveRevision } from '../engine';
 import { Panel, changeLabel } from './shared';
 
 const counterStyle = (borderLeftColor) =>
@@ -45,8 +46,10 @@ export const SummaryStrip = ({ evaluation }) => {
         ))}
       </Inline>
       <SectionMessage appearance={appearance} title={title}>
-        <Text>{body}</Text>
-        {notes.map((note) => <Text key={note}>{note}</Text>)}
+        <Stack space="space.050">
+          <Text>{body}</Text>
+          {notes.map((note) => <Text key={note}>{note}</Text>)}
+        </Stack>
       </SectionMessage>
     </Stack>
   );
@@ -54,12 +57,19 @@ export const SummaryStrip = ({ evaluation }) => {
 
 export const ChangeControls = ({ record, change, onChange }) => {
   const [custom, setCustom] = useState('');
+  const [ambiguous, setAmbiguous] = useState(null);
   const component = record.components.find((candidate) => candidate.id === change.componentId);
   const toOption = ({ id, name, currentRevision }) => ({ value: id, label: `${name} (${currentRevision})` });
   const registered = [component.currentRevision, ...component.candidateRevisions];
   const revisions = registered.includes(change.targetRevision) ? registered : [...registered, change.targetRevision];
+  const choose = (targetRevision) => {
+    setAmbiguous(null);
+    onChange({ componentId: component.id, targetRevision });
+  };
   const applyCustom = () => {
-    if (custom.trim()) onChange({ componentId: component.id, targetRevision: custom.trim() });
+    const match = resolveRevision(component, custom);
+    if (match.status === 'ok') choose(match.revision);
+    if (match.status === 'ambiguous') setAmbiguous({ typed: custom.trim(), candidates: match.candidates });
   };
   return (
     <Panel>
@@ -73,6 +83,7 @@ export const ChangeControls = ({ record, change, onChange }) => {
             onChange={(option) => {
               const next = record.components.find((candidate) => candidate.id === option.value);
               setCustom('');
+              setAmbiguous(null);
               onChange({ componentId: next.id, targetRevision: next.currentRevision });
             }}
           />
@@ -84,7 +95,7 @@ export const ChangeControls = ({ record, change, onChange }) => {
               <Button
                 key={revision}
                 isSelected={revision === change.targetRevision}
-                onClick={() => onChange({ componentId: component.id, targetRevision: revision })}
+                onClick={() => choose(revision)}
               >
                 {revision === component.currentRevision ? `${revision} (current)` : `${component.currentRevision} -> ${revision}`}
               </Button>
@@ -95,16 +106,31 @@ export const ChangeControls = ({ record, change, onChange }) => {
           <Box xcss={xcss({ width: '150px' })}>
             <Label labelFor="custom-revision">Other revision</Label>
             <Textfield
-              key={component.id}
               id="custom-revision"
               placeholder="e.g. F3"
-              maxLength={40}
-              onChange={(event) => setCustom(event.target.value)}
+              maxLength={MAX_REVISION_LENGTH}
+              value={custom}
+              onChange={(event) => {
+                setCustom(event.target.value);
+                setAmbiguous(null);
+              }}
             />
           </Box>
           <Button onClick={applyCustom} isDisabled={!custom.trim()}>Try</Button>
         </Inline>
       </Inline>
+      {ambiguous && (
+        <SectionMessage appearance="warning" title={`"${ambiguous.typed}" matches several revisions`}>
+          <Stack space="space.100">
+            <Text>They differ only in upper and lower case. Choose the one you mean.</Text>
+            <ButtonGroup label="Matching revisions">
+              {ambiguous.candidates.map((revision) => (
+                <Button key={revision} onClick={() => choose(revision)}>{`Use ${revision}`}</Button>
+              ))}
+            </ButtonGroup>
+          </Stack>
+        </SectionMessage>
+      )}
     </Panel>
   );
 };

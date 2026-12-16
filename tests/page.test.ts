@@ -162,7 +162,7 @@ describe('Jira panel', () => {
     expect(page.text()).toContain('is blocked by Registered');
 
     await page.click('Delete sample Jira work items');
-    expect(page.text()).toContain('Deleted 5 work items.');
+    expect(page.text()).toContain('Deleted 5.');
     expect(forge.issues.size).toBe(0);
   });
 

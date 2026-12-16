@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import { Button, CodeBlock, Heading, Inline, Stack, Text } from '@forge/react';
 import { rovoPrompt } from './shared';
 
-export const RovoPanel = ({ record, evaluation, busy, rovoEnabled, onAskRovo, ask }) => {
+export const RovoPanel = ({ record, evaluation, jira, busy, rovoEnabled, onAskRovo, ask }) => {
   const [output, setOutput] = useState(null);
   const { change } = evaluation;
   const input = { caseId: record.id, componentId: change.componentId, targetRevision: change.toRevision };
-  const signature = JSON.stringify(input);
+  // The output is only valid for the case version, the change and the Jira check it was made with.
+  const signature = JSON.stringify([input, record.version, jira?.status, evaluation.tests]);
   const runTool = async () => {
     const result = await ask('previewTool', input);
     if (result) setOutput({ signature, text: JSON.stringify(result, null, 2) });
@@ -28,6 +29,9 @@ export const RovoPanel = ({ record, evaluation, busy, rovoEnabled, onAskRovo, as
         </Text>
         <Inline><Button isDisabled={busy} onClick={runTool}>Run preview-retest</Button></Inline>
         {output?.signature === signature && <CodeBlock language="json" text={output.text} />}
+        {output && output.signature !== signature && (
+          <Text color="color.text.subtle">The case or the change is different now, so the earlier output was removed. Run it again.</Text>
+        )}
       </Stack>
     </Stack>
   );

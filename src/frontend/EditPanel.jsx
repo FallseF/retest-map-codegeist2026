@@ -226,7 +226,7 @@ export const EditPanel = ({ record, busy, call }) => {
         {dialog?.type === 'deleteComponent' && (
           <ConfirmDelete
             title={`Delete ${dialog.item.name}?`}
-            text="Tests that still refer to it become Unknown until you update them. Recorded results are kept."
+            text="Tests that still refer to it become Unknown until you update them. Recorded results are kept, but a component added later starts without them, even under the same name."
             busy={busy}
             onClose={close}
             onConfirm={() => submit('deleteComponent')({ id: dialog.item.id })}

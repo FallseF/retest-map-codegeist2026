@@ -23,6 +23,7 @@ interface JiraIssue {
   key: string;
   fields?: {
     summary?: string;
+    labels?: string[];
     status?: { name?: string; statusCategory?: { key?: string } };
     parent?: JiraIssue;
     subtasks?: JiraIssue[];
@@ -54,6 +55,9 @@ async function request(path: Route, init?: { method: string; body?: unknown }): 
       ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     })
     .catch((error: unknown) => {
+      if (error instanceof Error && error.name === 'NEEDS_AUTHENTICATION_ERR') {
+        throw new AppError('JIRA_NOT_AUTHORIZED', 'Retest Map is not authorized to read Jira with your account.', { cause: error });
+      }
       console.error('Jira request failed', error);
       throw new AppError('JIRA_UNAVAILABLE', 'Jira could not be reached with your account. Reload the page and try again.');
     });
@@ -75,12 +79,17 @@ function describeJiraError(body: unknown, status: number): string {
   return detail || `Jira answered with status ${status}.`;
 }
 
+function failure(body: unknown, status: number): AppError {
+  const code = status === 401 || status === 403 ? 'JIRA_NOT_AUTHORIZED' : 'JIRA_UNAVAILABLE';
+  return new AppError(code, describeJiraError(body, status));
+}
+
 export async function readIssue(key: string): Promise<IssueDetails> {
   const { status, body } = await request(route`/rest/api/3/issue/${key}?fields=summary,status`);
-  if (status === 404 || status === 403 || status === 401) {
+  if (status === 404 || status === 403) {
     throw new AppError('ISSUE_NOT_READABLE', `${key} does not exist or you do not have permission to view it.`);
   }
-  if (!succeeded(status)) throw new AppError('JIRA_UNAVAILABLE', describeJiraError(body, status));
+  if (!succeeded(status)) throw failure(body, status);
   return toDetails(body as JiraIssue);
 }
 
@@ -95,7 +104,7 @@ export async function readIssues(ids: readonly string[]): Promise<{ found: Issue
       method: 'POST',
       body: { issueIdsOrKeys: ids.slice(start, start + 100), fields: ['summary', 'status'] },
     });
-    if (!succeeded(status)) throw new AppError('JIRA_UNAVAILABLE', describeJiraError(body, status));
+    if (!succeeded(status)) throw failure(body, status);
     found.push(...((body as { issues?: JiraIssue[] }).issues ?? []).map(toDetails));
   }
   const foundIds = new Set(found.map((issue) => issue.id));
@@ -124,10 +133,16 @@ interface FieldMeta {
   hasDefaultValue?: boolean;
 }
 
+interface SimpleIssueType {
+  id: string;
+  acceptsDescription: boolean;
+  acceptsLabels: boolean;
+}
+
 const FIELDS_WE_SEND = new Set(['project', 'issuetype', 'summary', 'reporter']);
 
 /** Finds a standard work type in the project that can be created with a summary alone. */
-async function findSimpleIssueType(projectId: string): Promise<{ id: string; acceptsDescription: boolean }> {
+async function findSimpleIssueType(projectId: string): Promise<SimpleIssueType> {
   const types = await request(route`/rest/api/3/issue/createmeta/${projectId}/issuetypes?maxResults=50`);
   if (!succeeded(types.status)) throw new AppError('JIRA_UNAVAILABLE', describeJiraError(types.body, types.status));
   const listed = (types.body as { issueTypes?: IssueTypeMeta[]; values?: IssueTypeMeta[] }) ?? {};
@@ -147,7 +162,10 @@ async function findSimpleIssueType(projectId: string): Promise<{ id: string; acc
       name: field.fieldId ?? field.key ?? '',
     }));
     const blocked = fields.some((field) => field.required && !field.hasDefaultValue && !FIELDS_WE_SEND.has(field.name));
-    if (!blocked) return { id: candidate.id, acceptsDescription: fields.some((field) => field.name === 'description') };
+    const accepts = (name: string): boolean => fields.some((field) => field.name === name);
+    if (!blocked) {
+      return { id: candidate.id, acceptsDescription: accepts('description'), acceptsLabels: accepts('labels') };
+    }
   }
   throw new AppError(
     'INVALID_INPUT',
@@ -161,68 +179,121 @@ const toDocument = (text: string): unknown => ({
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 });
 
-export interface NewIssue {
-  summary: string;
-  description: string;
+const SAMPLE_PREFIX = 'Retest Map sample';
+
+export interface SampleIssues {
+  /** In the order of the requested names. Null where no work item exists. */
+  issues: Array<IssueLink | null>;
+  problem: string | null;
 }
 
-/** Creates the work items in one request. `created[i]` is null when Jira rejected `items[i]`. */
-export async function createIssues(
-  projectId: string,
-  items: readonly NewIssue[],
-): Promise<{ created: Array<IssueLink | null>; problem: string | null }> {
+/**
+ * Creates the work items in one request and marks each with `marker`, as a label if the
+ * project allows labels and in the summary otherwise, so that they can be found again.
+ * Throws JIRA_OUTCOME_UNKNOWN if Jira may have created them without us seeing the answer.
+ */
+export async function createSampleIssues(projectId: string, marker: string, names: readonly string[]): Promise<SampleIssues> {
   const type = await findSimpleIssueType(projectId);
+  const prefix = type.acceptsLabels ? `[${SAMPLE_PREFIX}]` : `[${SAMPLE_PREFIX} ${marker}]`;
   const { status, body } = await request(route`/rest/api/3/issue/bulk`, {
     method: 'POST',
     body: {
-      issueUpdates: items.map(({ summary, description }) => ({
+      issueUpdates: names.map((name) => ({
         fields: {
           project: { id: projectId },
           issuetype: { id: type.id },
-          summary,
-          ...(type.acceptsDescription ? { description: toDocument(description) } : {}),
+          summary: `${prefix} ${name}`,
+          ...(type.acceptsLabels ? { labels: [marker] } : {}),
+          ...(type.acceptsDescription
+            ? { description: toDocument('Synthetic record created by Retest Map. Delete it from the Retest Map page.') }
+            : {}),
         },
       })),
     },
+  }).catch((error: unknown) => {
+    if (error instanceof AppError && error.code === 'JIRA_NOT_AUTHORIZED') throw error;
+    throw new AppError('JIRA_OUTCOME_UNKNOWN', 'Jira did not confirm whether the work items were created.');
   });
   const result = (body ?? {}) as {
     issues?: JiraIssue[];
     errors?: Array<{ failedElementNumber?: number; elementErrors?: unknown }>;
   };
-  const issues = result.issues ?? [];
-  if (!succeeded(status) || issues.length === 0) {
+  if (status >= 500 || status === 408 || (succeeded(status) && !result.issues)) {
+    throw new AppError('JIRA_OUTCOME_UNKNOWN', 'Jira did not confirm whether the work items were created.');
+  }
+  const created = result.issues ?? [];
+  if (!succeeded(status) || created.length === 0) {
     throw new AppError('JIRA_UNAVAILABLE', describeJiraError(result.errors?.[0]?.elementErrors ?? body, status));
   }
   const rejected = new Set((result.errors ?? []).map((error) => error.failedElementNumber));
-  const queue = issues.map(({ id, key }) => ({ id, key }));
+  const queue = created.map(({ id, key }) => ({ id, key }));
   return {
-    created: items.map((_, position) => (rejected.has(position) ? null : (queue.shift() ?? null))),
+    issues: names.map((_, position) => (rejected.has(position) ? null : (queue.shift() ?? null))),
     problem: rejected.size > 0 ? describeJiraError(result.errors?.[0]?.elementErrors, status) : null,
   };
 }
 
-/** Links each test so that it blocks the change. Returns false when the site has no usable link type. */
-export async function linkTestsToChange(change: IssueLink, tests: readonly IssueLink[]): Promise<boolean> {
+/** Finds work items from an earlier attempt by their marker. Jira's search can lag behind by some seconds. */
+export async function findSampleIssues(projectId: string, marker: string, names: readonly string[]): Promise<SampleIssues> {
+  const { status, body } = await request(route`/rest/api/3/search/jql`, {
+    method: 'POST',
+    body: {
+      jql: `project = ${projectId} AND (labels = "${marker}" OR summary ~ "\\"${marker}\\"")`,
+      fields: ['summary', 'labels'],
+      maxResults: 100,
+    },
+  });
+  if (!succeeded(status)) throw failure(body, status);
+  // The text search is fuzzy, so only work items that really carry the marker count.
+  const marked = ((body as { issues?: JiraIssue[] }).issues ?? []).filter(
+    ({ fields }) => fields?.labels?.includes(marker) || fields?.summary?.includes(marker),
+  );
+  return {
+    issues: names.map((name) => {
+      const match = marked.find(({ fields }) => fields?.summary?.endsWith(`] ${name}`));
+      return match ? { id: match.id, key: match.key } : null;
+    }),
+    problem: null,
+  };
+}
+
+/** Links each test so that it blocks the change. Returns why, if that was not possible. */
+export async function linkTestsToChange(change: IssueLink, tests: readonly IssueLink[]): Promise<{ skippedReason: string | null }> {
   const types = await request(route`/rest/api/3/issueLinkType`);
-  if (!succeeded(types.status)) return false;
-  const available = (types.body as { issueLinkTypes?: Array<{ id: string; name: string }> }).issueLinkTypes ?? [];
-  const type = available.find((candidate) => candidate.name === 'Blocks') ?? available[0];
-  if (!type) return false;
+  if (!succeeded(types.status)) return { skippedReason: 'Jira did not list its link types.' };
+  const available = (types.body as { issueLinkTypes?: Array<{ id: string; name: string; outward?: string }> }).issueLinkTypes ?? [];
+  const type =
+    available.find(({ name }) => name.toLowerCase() === 'blocks') ??
+    available.find(({ outward }) => outward?.toLowerCase() === 'blocks');
+  if (!type) return { skippedReason: 'This site has no "Blocks" link type, and no other type was used instead.' };
   const results = await Promise.all(
     tests.map((test) =>
       request(route`/rest/api/3/issueLink`, {
         method: 'POST',
         body: { type: { id: type.id }, inwardIssue: { id: test.id }, outwardIssue: { id: change.id } },
-      }),
+      }).then(({ status }) => succeeded(status), () => false),
     ),
   );
-  return results.every((result) => succeeded(result.status));
+  const failed = results.filter((linked) => !linked).length;
+  return { skippedReason: failed > 0 ? `Jira rejected ${failed} of ${tests.length} links.` : null };
 }
 
-/** Deletes one work item. A work item that is already gone counts as deleted. */
-export async function deleteIssue(id: string): Promise<boolean> {
-  const { status } = await request(route`/rest/api/3/issue/${id}`, { method: 'DELETE' });
-  return succeeded(status) || status === 404;
+/**
+ * `deleted`: Jira confirmed it. `notFound`: Jira answered 404, which means gone or hidden
+ * from this user. `refused`: still there. `unknown`: no usable answer.
+ */
+export type DeleteOutcome = 'deleted' | 'notFound' | 'refused' | 'unknown';
+
+export async function deleteIssue(id: string): Promise<DeleteOutcome> {
+  try {
+    const { status } = await request(route`/rest/api/3/issue/${id}`, { method: 'DELETE' });
+    if (succeeded(status)) return 'deleted';
+    if (status === 404) return 'notFound';
+    return status >= 400 && status < 500 ? 'refused' : 'unknown';
+  } catch (error) {
+    if (error instanceof AppError) return 'unknown';
+    throw error;
+  }
 }
 
 export async function readLinkedIssues(id: string): Promise<RelatedIssue[]> {

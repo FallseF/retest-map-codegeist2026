@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Icon, Inline, Link, Lozenge, Stack, Text, xcss } from '@forge/react';
+import { Box, Icon, Inline, Link, Lozenge, SectionMessage, Stack, Text, xcss } from '@forge/react';
 
 const VERDICTS = {
   Rerun: { label: 'RERUN', appearance: 'removed', glyph: 'retry', color: 'color.icon.danger' },
@@ -30,9 +30,22 @@ export const WorkItem = ({ issue, jira }) => {
       <Link href={`/browse/${details?.key ?? issue.key}`} openNewTab>{details?.key ?? issue.key}</Link>
       {details && <Lozenge appearance={STATUS_APPEARANCE[details.statusCategory] ?? 'default'}>{details.status}</Lozenge>}
       {hidden && <Lozenge appearance="moved">Not readable</Lozenge>}
+      {jira?.uncheckedIssueIds.includes(issue.id) && <Lozenge appearance="moved">Not checked</Lozenge>}
     </Inline>
   );
 };
+
+const CHECK_TITLES = {
+  unreadable: 'Some linked work items cannot be read',
+  notAuthorized: 'Jira did not accept your authorization',
+  unavailable: 'Jira could not be reached',
+};
+
+/** Shown wherever a verdict depends on it, so that a failed Jira check is never overlooked. */
+export const JiraCheckNotice = ({ jira }) =>
+  jira?.warning ? (
+    <SectionMessage appearance="warning" title={CHECK_TITLES[jira.status]}><Text>{jira.warning}</Text></SectionMessage>
+  ) : null;
 
 const panelStyle = xcss({
   borderColor: 'color.border',

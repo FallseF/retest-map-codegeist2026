@@ -43,34 +43,45 @@ For each test, the engine collects every component the test relies on, directly 
 |---|---|---|
 | The dependency map loops | Unknown | `CYCLE_DETECTED` |
 | A component is not registered, or none is declared | Unknown | `MISSING_DEPENDENCY` |
-| The linked work item cannot be read by this user | Unknown | `SOURCE_UNREADABLE` |
+| Jira did not return the linked work item: it was deleted or is hidden from this user | Unknown | `SOURCE_UNREADABLE` |
+| The check of the linked work item failed (authorization, connection, Jira error) | Unknown | `SOURCE_UNVERIFIED` |
 | No result is recorded | Unknown | `MISSING_EVIDENCE` |
 | Newest result under exactly these revisions is a Fail | Rerun | `LATEST_FAILED` |
 | It is a Pass, but the procedure changed and nobody confirmed it | Unknown | `PROCEDURE_DRIFT` |
 | It is a Pass under the current or a confirmed procedure | Reusable | `REUSABLE_MATCH` |
 | Results exist only for other revisions | Rerun | `DEPENDENCY_CHANGED` |
 
-A Done status in Jira is never read as a Pass.
+A Done status in Jira is never read as a Pass. Tests without a linked work item are decided without Jira, also when Jira is down.
+
+A typed revision is matched to the registered ones without regard to case, by one function for the page, saved results and the action. If two registered revisions differ only in case, the app asks which one is meant. A deleted component's ID is never given to another component, so a new one starts without results.
 
 ## Data and permissions
 
 | Scope | Used for |
 |---|---|
 | `storage:app` | Cases, in Forge KVS |
-| `read:jira-work` | Live key and status of linked work items, always as the current user |
+| `read:jira-work` | Live key and status of linked work items, always as the current user. Finding sample work items again after an interrupted attempt. |
 | `write:jira-work` | "Create sample Jira work items" and deleting those same items. Nothing else writes to Jira. |
 | `read:graph:issue:jira` | Suggestions for tests that may be missing. Falls back to Jira issue links and shows which source answered. |
 
 - The app has no external egress, no remote backend and no LLM calls of its own.
 - KVS keys contain the caller's account ID, which is taken from the Forge invocation context. Account IDs in tool input are ignored, and another person's case ID resolves to nothing.
 - Titles and statuses of work items are read on demand and not stored.
+- Deleting a case removes its content. A version number stays, so that a late save cannot bring it back.
 
 ## Limits
 
 - A case belongs to one person. Sharing is not implemented.
 - A case holds 40 components and 100 tests.
 - The answer covers the dependencies people registered. It does not approve a change, a release or regulatory compliance.
-- Saving checks a version number to catch edits from a second tab. Two saves in the same instant are not serialised, because Forge KVS has no compare-and-set.
+- An action answer is at most 18,000 bytes. Longer lists are shortened, and the answer says so.
+- Jira creates at most 50 work items at once, so the sample stops before that.
+
+## Saving and cleanup
+
+Forge can run two invocations for one person at the same time. Within a process, writes run one after another per account. Across processes, each version of a case is first written to its own key with the KVS policy `FAIL_IF_EXISTS`. Two writers that started from the same version cannot both succeed: the second one is told that the case changed, or repeats its edit on the new version.
+
+Before the app creates sample work items, it saves the plan with a marker, and the marker goes onto each work item. If the answer from Jira is lost, **Check what was created** finds them by that marker. A work item stays on the cleanup list until Jira confirms the deletion. A 404 can also mean that it is hidden, so it is listed as unverified until it can be deleted or the user dismisses it.
 
 ## Layout
 
@@ -79,7 +90,7 @@ A Done status in Jira is never read as a Pass.
 | `src/engine/` | Types, dependency resolution, verdict rules. No Forge imports. |
 | `src/actions/previewRetest.ts` | The shared action |
 | `src/resolver.ts`, `src/service/` | Page functions, validation, case edits |
-| `src/storage/`, `src/jira/`, `src/demo/` | KVS access, Jira REST and Teamwork Graph, demo data |
+| `src/storage/`, `src/jira/`, `src/demo/` | KVS access and versioning, Jira REST and Teamwork Graph, demo data |
 | `src/frontend/` | UI Kit page |
 | `skills/retest-review/` | Agent skill |
 

@@ -19,6 +19,7 @@ export class Page {
   live: Node = { type: 'Root', props: {}, children: [] };
   rovoCalls: any[] = [];
   invocations: string[] = [];
+  private pending = 0;
 
   private constructor(readonly accountId: string, readonly rovoEnabled: boolean) {}
 
@@ -43,7 +44,10 @@ export class Page {
     }
     if (command === 'invoke') {
       this.invocations.push(data.functionKey);
-      return call(this.accountId, data.functionKey, data.payload);
+      this.pending += 1;
+      return call(this.accountId, data.functionKey, data.payload).finally(() => {
+        this.pending -= 1;
+      });
     }
     if (command === 'isRovoEnabled') return this.rovoEnabled;
     if (command === 'openRovo') return this.rovoCalls.push(data) > 0;
@@ -51,7 +55,10 @@ export class Page {
   }
 
   async settle(): Promise<void> {
-    for (let turn = 0; turn < 12; turn += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+    for (let quiet = 0; quiet < 8; quiet += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      if (this.pending > 0) quiet = 0;
+    }
   }
 
   all(type: string, from: Node = this.live): Node[] {
@@ -82,6 +89,11 @@ export class Page {
     if (!field) throw new Error(`No text field ${id}`);
     field.props.onChange({ target: { value } });
     await this.settle();
+  }
+
+  /** What the user sees in a controlled text field. */
+  fieldValue(id: string): string {
+    return this.all('Textfield').find((node) => node.props.id?.endsWith(`-${id}`))?.props.value;
   }
 
   async choose(inputId: string, value: unknown): Promise<void> {

@@ -51,6 +51,7 @@ export function buildDemoCase(now: string): CaseRecord {
     subject: 'Soft-Actuator Prototype Bench',
     components,
     tests,
+    retiredComponentIds: [],
     evidence,
     createdIssues: [],
     version: 1,

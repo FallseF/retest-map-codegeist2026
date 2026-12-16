@@ -113,7 +113,7 @@ function evaluateTest(
         test.name,
       ],
       evidenceSummary: 'Not compared because a dependency is missing.',
-      notes: [`Register "${closure.missingId}" or remove the reference to it.`],
+      notes: ['Choose a registered component in its place, or remove the reference. Then record a new result.'],
     });
   }
   if (closure.componentIds.length === 0) {
@@ -153,6 +153,16 @@ function evaluateTest(
       evidenceSummary: 'Withheld because the linked work item cannot be read.',
       requiredRevisions: required,
       notes: [`Restore access to ${test.issue.key}, or unlink it from this test.`],
+    });
+  }
+  if (test.issue && facts.uncheckedIssueIds?.includes(test.issue.id)) {
+    return unknown({
+      reasonCode: 'SOURCE_UNVERIFIED',
+      explanation: `The linked work item ${test.issue.key} could not be checked because Jira did not answer the request, so the evidence of this test is not relied on.`,
+      causalPath: standingPath(),
+      evidenceSummary: 'Withheld until the linked work item can be checked.',
+      requiredRevisions: required,
+      notes: ['This says nothing about the work item itself. Reload to check again.'],
     });
   }
 

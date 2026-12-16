@@ -1,3 +1,4 @@
+import { vi } from 'vitest';
 import { handler, previewRetest } from '../../src/index';
 import type { PreviewInput, PreviewResult } from '../../src/actions/previewRetest';
 import type { CaseRecord } from '../../src/engine';
@@ -37,6 +38,22 @@ export async function callOk(accountId: string, functionKey: string, payload: ob
 export async function callAction(accountId: string | undefined, input: PreviewInput & object): Promise<PreviewResult> {
   forge.currentUser = accountId ?? '';
   return previewRetest(input, runtimeContext(accountId));
+}
+
+/**
+ * Loads the app a second time, with its own in-process state but the same storage and Jira.
+ * This is how two simultaneous Forge invocations for one user relate to each other.
+ */
+export async function secondProcess(): Promise<typeof call> {
+  vi.resetModules();
+  const fresh = await import('../../src/index');
+  return async (accountId, functionKey, payload = {}) => {
+    forge.currentUser = accountId ?? '';
+    return (await fresh.handler(
+      { call: { functionKey, payload }, context: {} } as never,
+      runtimeContext(accountId) as never,
+    )) as Answer;
+  };
 }
 
 export const openCase = async (accountId: string): Promise<CaseRecord> => (await callOk(accountId, 'open')).case;

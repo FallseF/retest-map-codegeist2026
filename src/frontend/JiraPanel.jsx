@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import {
   Box, Button, Heading, Inline, Label, Link, Lozenge, SectionMessage, Select, Stack, Text, Textfield, xcss,
 } from '@forge/react';
-import { WorkItem } from './shared';
+import { MAX_SAMPLE_ISSUES, planSampleIssues } from '../engine';
+import { JiraCheckNotice, WorkItem } from './shared';
 
 const keyField = xcss({ width: '140px' });
 
@@ -29,6 +30,50 @@ const LinkRow = ({ id, title, issue, jira, busy, onLink, onUnlink }) => {
   );
 };
 
+const countOf = (count) => `${count} work item${count === 1 ? '' : 's'}`;
+
+/** Everything this app created, or may have created, and has not seen deleted. */
+const TrackedWorkItems = ({ record, busy, call }) => {
+  const unverified = record.createdIssues.filter((issue) => issue.unverified);
+  const keys = (issues) => issues.map((issue) => issue.key).join(', ');
+  return (
+    <Stack space="space.150">
+      {record.sampleOperation && (
+        <SectionMessage appearance="warning" title="Creating sample work items did not finish">
+          <Stack space="space.100">
+            <Text>Jira may have created some of them. Check before you create them again.</Text>
+            <Inline><Button isDisabled={busy} onClick={() => call('reconcileSampleIssues')}>Check what was created</Button></Inline>
+          </Stack>
+        </SectionMessage>
+      )}
+      {record.createdIssues.length > 0 && (
+        <Inline space="space.200" alignBlock="center" shouldWrap>
+          <Text>{`${countOf(record.createdIssues.length)} on the cleanup list: ${keys(record.createdIssues)}.`}</Text>
+          <Button appearance="danger" isDisabled={busy} onClick={() => call('deleteSampleIssues')}>
+            {unverified.length > 0 ? 'Try deleting again' : 'Delete sample Jira work items'}
+          </Button>
+        </Inline>
+      )}
+      {unverified.length > 0 && (
+        <SectionMessage appearance="warning" title={`Unverified (404 or not visible): ${unverified.length}`}>
+          <Stack space="space.100">
+            <Text>{`Jira answered 404 for ${keys(unverified)}: either deleted, or still there and hidden from you.`}</Text>
+            <Text>Dismiss only what you know is gone. This app then stops tracking it and changes nothing in Jira.</Text>
+            <Inline>
+              <Button
+                isDisabled={busy}
+                onClick={() => call('dismissUnverifiedIssues', { issueIds: unverified.map((issue) => issue.id) })}
+              >
+                {`Dismiss ${unverified.length} unverified`}
+              </Button>
+            </Inline>
+          </Stack>
+        </SectionMessage>
+      )}
+    </Stack>
+  );
+};
+
 const SampleWorkItems = ({ record, busy, call, ask }) => {
   const [projects, setProjects] = useState(null);
   const [project, setProject] = useState(null);
@@ -36,39 +81,59 @@ const SampleWorkItems = ({ record, busy, call, ask }) => {
     const data = await ask('listProjects');
     if (data) setProjects(data.projects);
   };
-  if (record.createdIssues.length > 0) {
+  if (record.sampleOperation || record.createdIssues.length > 0) return <TrackedWorkItems record={record} busy={busy} call={call} />;
+
+  const planned = planSampleIssues(record);
+  if (planned.length === 0) return <Text>The change and every test already have a work item. There is nothing to create.</Text>;
+  if (planned.length > MAX_SAMPLE_ISSUES) {
     return (
-      <Inline space="space.200" alignBlock="center" shouldWrap>
-        <Text>{record.createdIssues.length} sample work items exist: {record.createdIssues.map((issue) => issue.key).join(', ')}.</Text>
-        <Button appearance="danger" isDisabled={busy} onClick={() => call('deleteSampleIssues')}>Delete sample Jira work items</Button>
-      </Inline>
+      <Text>
+        {`${planned.length} work items would be needed, and Jira accepts ${MAX_SAMPLE_ISSUES} at once. Remove tests or choose Reset Demo.`}
+      </Text>
     );
   }
+  const plan = (
+    <Stack>
+      <Text weight="medium">{`Creates ${countOf(planned.length)}:`}</Text>
+      {planned.map(({ testId, name }) => <Text key={testId ?? 'change'}>{testId === null ? `The change: ${name}` : `Test: ${name}`}</Text>)}
+      {planned.length < record.tests.length + 1 && (
+        <Text size="small" color="color.text.subtle">Work items that are already linked stay as they are.</Text>
+      )}
+    </Stack>
+  );
   if (!projects) {
-    return <Button isDisabled={busy} onClick={loadProjects}>Create sample Jira work items...</Button>;
+    return (
+      <Stack space="space.150">
+        {plan}
+        <Inline><Button isDisabled={busy} onClick={loadProjects}>Create sample Jira work items...</Button></Inline>
+      </Stack>
+    );
   }
   if (projects.length === 0) {
     return <Text>You cannot create work items in any project on this site. The demo works without them.</Text>;
   }
   return (
-    <Inline space="space.100" alignBlock="end" shouldWrap>
-      <Box xcss={xcss({ width: '280px' })}>
-        <Label labelFor="sample-project">Create 5 work items in</Label>
-        <Select
-          inputId="sample-project"
-          placeholder="Choose a project"
-          options={projects.map(({ id, key, name }) => ({ value: id, label: `${name} (${key})` }))}
-          onChange={setProject}
-        />
-      </Box>
-      <Button
-        appearance="primary"
-        isDisabled={busy || !project}
-        onClick={() => call('createSampleIssues', { projectId: project.value })}
-      >
-        Create
-      </Button>
-    </Inline>
+    <Stack space="space.150">
+      {plan}
+      <Inline space="space.100" alignBlock="end" shouldWrap>
+        <Box xcss={xcss({ width: '280px' })}>
+          <Label labelFor="sample-project">{`Create ${countOf(planned.length)} in`}</Label>
+          <Select
+            inputId="sample-project"
+            placeholder="Choose a project"
+            options={projects.map(({ id, key, name }) => ({ value: id, label: `${name} (${key})` }))}
+            onChange={setProject}
+          />
+        </Box>
+        <Button
+          appearance="primary"
+          isDisabled={busy || !project}
+          onClick={() => call('createSampleIssues', { projectId: project.value })}
+        >
+          Create
+        </Button>
+      </Inline>
+    </Stack>
   );
 };
 
@@ -78,7 +143,7 @@ export const JiraPanel = ({ record, jira, busy, call, ask }) => {
   const findRelated = async () => setRelated(await ask('findRelated', { caseId: record.id }));
   return (
     <Stack space="space.300">
-      {jira?.warning && <SectionMessage appearance="warning"><Text>{jira.warning}</Text></SectionMessage>}
+      <JiraCheckNotice jira={jira} />
 
       <Stack space="space.150">
         <Heading as="h3" size="small">Linked work items</Heading>
@@ -113,7 +178,7 @@ export const JiraPanel = ({ record, jira, busy, call, ask }) => {
         <Stack space="space.100">
           <Heading as="h3" size="small">Sample work items</Heading>
           <Text color="color.text.subtle">
-            Optional. Creates one work item for the change and one per test, in a project you choose. Only these can be deleted here.
+            Optional. Adds a work item to the change and to each test that has none, in a project you choose. Only these can be deleted here.
           </Text>
           <SampleWorkItems record={record} busy={busy} call={call} ask={ask} />
         </Stack>

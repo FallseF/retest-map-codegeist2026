@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PreviewSuccess } from '../src/actions/previewRetest';
 import { evaluateRetest } from '../src/engine';
-import { forge } from './support/fakeForge';
+import { editStored, forge } from './support/fakeForge';
 import { ALICE, BOB, call, callAction, callOk, openCase } from './support/invoke';
 
 const F2 = { componentId: 'fixture', targetRevision: 'F2' };
@@ -24,7 +24,7 @@ describe('preview-retest action', () => {
     for (const component of view.case.components) {
       for (const targetRevision of [component.currentRevision, ...component.candidateRevisions]) {
         const change = { componentId: component.id, targetRevision };
-        const page = evaluateRetest(view.case, change, { unreadableIssueIds: view.jira.unreadableIssueIds });
+        const page = evaluateRetest(view.case, change, view.jira);
         const action = await preview(ALICE, { caseId: 'ECO-104', ...change });
         const pagePreview = await callOk(ALICE, 'previewTool', { caseId: 'ECO-104', ...change });
         expect(pagePreview).toEqual(action);
@@ -77,19 +77,18 @@ describe('preview-retest action', () => {
     expect(await callAction(undefined, F2)).toMatchObject({ status: 'needs_input', verdictSummary: expect.stringContaining('signed-in') });
   });
 
-  it('stays under 20 KB with a full case and says what it left out', async () => {
+  it('stays within 18,000 bytes with a full case and says what it left out', async () => {
     const { case: record } = await callOk(ALICE, 'createCase', { title: 'Large case' });
     await callOk(ALICE, 'saveComponent', { caseId: record.id, name: 'Fixture', currentRevision: 'F1', candidateRevisions: ['F2'] });
-    const key = `user:${ALICE}:case:${record.id}`;
-    const stored = JSON.parse(forge.storage.get(key)!);
-    for (let number = 1; number <= 100; number += 1) {
-      stored.tests.push({ id: `t${number}`, name: `Long running endurance test number ${number}`, dependsOn: ['fixture'], procedureRevision: 'v1', acceptedProcedureRevisions: [] });
-    }
-    forge.storage.set(key, JSON.stringify(stored));
+    editStored(`user:${ALICE}:case:${record.id}`, (stored) => {
+      for (let number = 1; number <= 100; number += 1) {
+        stored.tests.push({ id: `t${number}`, name: `Long running endurance test number ${number}`, dependsOn: ['fixture'], procedureRevision: 'v1', acceptedProcedureRevisions: [] });
+      }
+    });
     const started = performance.now();
     const result = await preview(ALICE);
     expect(performance.now() - started).toBeLessThan(1000);
-    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(20_000);
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(18_000);
     expect(result.counts.total).toBe(100);
     expect(result.tests.length).toBeLessThan(100);
     expect(result.notes.join(' ')).toContain(`${100 - result.tests.length} of 100 tests are left out`);
@@ -239,7 +238,8 @@ describe('live case', () => {
     await callOk(ALICE, 'loadDemo');
     const view = await callOk(ALICE, 'deleteCase', { caseId: record.id });
     expect(view.cases.map((entry: any) => entry.id)).toEqual(['ECO-104']);
-    expect([...forge.storage.keys()].some((key) => key.includes(record.id))).toBe(false);
+    // A marker with the version stays behind; the content does not.
+    expect([...forge.storage.values()].join()).not.toContain('Camera mount redesign');
   });
 });
 
@@ -280,7 +280,7 @@ describe('Jira work items', () => {
     await callOk(ALICE, 'loadDemo');
     await link(ALICE, 'visual-inspection', 'LAB-7');
     forge.jiraDown = true;
-    expect((await preview(ALICE)).notes.join(' ')).toContain('not re-checked');
+    expect((await preview(ALICE)).notes.join(' ')).toContain('were not checked');
     expect(await call(ALICE, 'listProjects')).toMatchObject({ ok: false, error: { code: 'JIRA_UNAVAILABLE' } });
   });
 
@@ -298,15 +298,11 @@ describe('Jira work items', () => {
     expect(forge.issues.size).toBe(5);
   });
 
-  it('reset keeps the created work items linked, and cleanup deletes only those', async () => {
+  it('cleanup deletes only work items the app created', async () => {
     const own = forge.addIssue({ key: 'LAB-900' });
     await callOk(ALICE, 'loadDemo');
-    await callOk(ALICE, 'createSampleIssues', { projectId: '20001' });
-    const reset = await callOk(ALICE, 'resetDemo');
-    expect(reset.case.createdIssues).toHaveLength(5);
-    expect(reset.case.tests[0].issue).toBeDefined();
-    const { version } = reset.case;
-    await callOk(ALICE, 'unlinkIssue', { caseId: 'ECO-104', version, testId: 'visual-inspection' });
+    const { case: created } = await callOk(ALICE, 'createSampleIssues', { projectId: '20001' });
+    await callOk(ALICE, 'unlinkIssue', { caseId: 'ECO-104', version: created.version, testId: 'visual-inspection' });
     await link(ALICE, 'visual-inspection', 'LAB-900');
     const cleaned = await callOk(ALICE, 'deleteSampleIssues');
     expect([...forge.issues.keys()]).toEqual([own.id]);

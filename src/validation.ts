@@ -1,3 +1,4 @@
+import { MAX_REVISION_LENGTH } from './engine';
 import { AppError } from './errors';
 
 type Payload = Record<string, unknown>;
@@ -17,17 +18,17 @@ export function readOptionalText(payload: Payload, field: string, label: string,
 }
 
 export function readRevision(payload: Payload, field: string, label: string): string {
-  return readText(payload, field, label, 40);
+  return readText(payload, field, label, MAX_REVISION_LENGTH);
 }
 
-export function readTextList(payload: Payload, field: string, label: string, maxItems = 40): string[] {
+export function readTextList(payload: Payload, field: string, label: string, maxItems = 40, maxLength = 80): string[] {
   const value = payload[field] ?? [];
   if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
     throw new AppError('INVALID_INPUT', `${label} must be a list of text values.`);
   }
   const items = [...new Set((value as string[]).map((item) => item.trim()).filter(Boolean))];
   if (items.length > maxItems) throw new AppError('INVALID_INPUT', `${label} can hold at most ${maxItems} entries.`);
-  if (items.some((item) => item.length > 80)) throw new AppError('INVALID_INPUT', `${label} entries must be 80 characters or fewer.`);
+  if (items.some((item) => item.length > maxLength)) throw new AppError('INVALID_INPUT', `${label} entries must be ${maxLength} characters or fewer.`);
   return items;
 }
 

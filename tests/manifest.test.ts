@@ -67,7 +67,7 @@ describe('skill', () => {
     expect(meta.description.length).toBeLessThanOrEqual(1024);
     expect(meta['allowed-tools']).toBe('preview-retest');
     const codes = read('src/engine/types.ts').match(/ReasonCode =([^;]+);/)![1]!.match(/[A-Z_]{5,}/g)!;
-    expect(codes).toHaveLength(8);
+    expect(codes).toHaveLength(9);
     for (const code of codes) expect(body).toContain(code);
   });
 });

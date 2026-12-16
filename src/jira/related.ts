@@ -66,17 +66,21 @@ export async function findRelatedIssues(issue: IssueLink, cloudId: string | unde
   const outcome = cloudId
     ? await askGraph(cloudId, issue.id)
     : { failure: 'the site id was not available' };
+  let reason = 'failure' in outcome ? outcome.failure : 'its work items are not readable';
   if ('answer' in outcome) {
-    const { found } = await readIssues(outcome.answer.ids);
-    if (found.length > 0) {
-      return {
-        source: 'Teamwork Graph',
-        note: outcome.answer.hasMore ? 'Showing the first 25 child and blocking work items.' : 'Child and blocking work items.',
-        issues: found.map((item) => ({ ...item, relation: 'child or blocker' })),
-      };
+    try {
+      const { found } = await readIssues(outcome.answer.ids);
+      if (found.length > 0) {
+        return {
+          source: 'Teamwork Graph',
+          note: outcome.answer.hasMore ? 'Showing the first 25 child and blocking work items.' : 'Child and blocking work items.',
+          issues: found.map((item) => ({ ...item, relation: 'child or blocker' })),
+        };
+      }
+    } catch (error) {
+      reason = `the details of its work items could not be read (${error instanceof Error ? error.message : 'unknown error'})`;
     }
   }
-  const reason = 'failure' in outcome ? outcome.failure : 'its work items are not readable';
   return {
     source: 'Jira REST fallback',
     note: `Teamwork Graph was not used because ${reason}. New work items can take several minutes to appear in it.`,

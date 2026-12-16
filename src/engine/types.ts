@@ -47,6 +47,26 @@ export interface EvidenceRecord {
 
 export type CaseKind = 'sample' | 'live';
 
+/** A Jira work item this app created. */
+export interface CreatedIssue extends IssueLink {
+  /** Jira answered 404 when it was to be deleted: it is gone, or this user can no longer see it. */
+  unverified?: boolean;
+}
+
+/** One sample work item to create. `testId` null stands for the change itself. */
+export interface SampleTarget {
+  testId: string | null;
+  name: string;
+}
+
+/** Saved before Jira is asked to create anything, so that an interrupted attempt can be traced. */
+export interface SampleOperation {
+  id: string;
+  projectId: string;
+  startedAt: string;
+  targets: SampleTarget[];
+}
+
 export interface CaseRecord {
   id: string;
   kind: CaseKind;
@@ -55,9 +75,13 @@ export interface CaseRecord {
   changeIssue?: IssueLink;
   components: ComponentNode[];
   tests: TestRecord[];
+  /** Ids of deleted components. A new component never gets one of them, so it cannot inherit old results. */
+  retiredComponentIds: string[];
   evidence: EvidenceRecord[];
   /** Jira work items this app created for the case. Only these can be deleted by the app. */
-  createdIssues: IssueLink[];
+  createdIssues: CreatedIssue[];
+  /** Set while sample work items are being created, or when that was interrupted. */
+  sampleOperation?: SampleOperation;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -78,7 +102,8 @@ export type ReasonCode =
   | 'MISSING_EVIDENCE'
   | 'MISSING_DEPENDENCY'
   | 'CYCLE_DETECTED'
-  | 'SOURCE_UNREADABLE';
+  | 'SOURCE_UNREADABLE'
+  | 'SOURCE_UNVERIFIED';
 
 export interface RevisionDifference {
   componentId: string;
@@ -132,6 +157,8 @@ export interface RetestEvaluation {
 }
 
 export interface EvaluationFacts {
-  /** Ids of linked Jira work items the current user can no longer read. */
+  /** Ids of linked Jira work items that Jira did not return: deleted, or hidden from the current user. */
   unreadableIssueIds?: readonly string[];
+  /** Ids of linked Jira work items that could not be checked because the request to Jira failed. */
+  uncheckedIssueIds?: readonly string[];
 }

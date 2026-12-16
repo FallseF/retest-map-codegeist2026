@@ -12,12 +12,13 @@ import { EditPanel } from './EditPanel';
 import { ImpactTable } from './ImpactTable';
 import { JiraPanel } from './JiraPanel';
 import { RovoPanel } from './RovoPanel';
-import { rovoPrompt } from './shared';
+import { JiraCheckNotice, rovoPrompt } from './shared';
 
 const DEMO_CASE_ID = 'ECO-104';
-// Side by side on a normal Jira page. The minimum widths push the details below the table when space is short.
-const tableColumn = xcss({ width: '60%', minWidth: '680px', flexGrow: '2' });
-const detailColumn = xcss({ width: '34%', minWidth: '340px', flexGrow: '1' });
+// Side by side where both widths fit. Otherwise the details wrap below the table, and each takes
+// the full width. Neither has a minimum width, so nothing is cut off on a narrow page.
+const tableColumn = xcss({ width: '680px', maxWidth: '100%', flexGrow: '2' });
+const detailColumn = xcss({ width: '340px', maxWidth: '100%', flexGrow: '1' });
 const tabContent = xcss({ width: '100%', paddingBlock: 'space.200' });
 const DEMO_PITCH = 'Change one fixture and see which passing tests still count, and why.';
 
@@ -30,6 +31,22 @@ const settleChange = (record, change, isSameCase) => {
   if (isSameCase && component) return change;
   const first = record.components[0];
   return first ? { componentId: first.id, targetRevision: first.currentRevision } : null;
+};
+
+/** The test that needs attention first: a rerun, then an open question, then whatever is listed first. */
+const firstToInspect = (tests) =>
+  tests.find((test) => test.verdict === 'Rerun') ?? tests.find((test) => test.verdict === 'Unknown') ?? tests[0];
+
+/** A note that belongs to one case, test and change. Under any other context it starts out empty. */
+const useNote = (context) => {
+  const [note, setNote] = useState({ context, text: '' });
+  if (note.context !== context) setNote({ context, text: '' });
+  return {
+    text: note.context === context ? note.text : '',
+    set: (text) => setNote({ context, text }),
+    /** Clears the note that was saved, but not one that was typed in the meantime. */
+    clear: (saved) => setNote((current) => (current.context === context && current.text === saved ? { context, text: '' } : current)),
+  };
 };
 
 const NewCaseModal = ({ busy, onCreate, onClose }) => {
@@ -110,8 +127,19 @@ const App = () => {
 
   const evaluation = useMemo(() => {
     if (!record || !change || !record.components.some((component) => component.id === change.componentId)) return null;
-    return evaluateRetest(record, change, { unreadableIssueIds: jira?.unreadableIssueIds ?? [] });
+    return evaluateRetest(record, change, jira ?? {});
   }, [record, change, jira]);
+
+  const selected =
+    evaluation && (evaluation.tests.find((test) => test.testId === selectedId) ?? firstToInspect(evaluation.tests));
+  const note = useNote(JSON.stringify([record?.id, selected?.testId, change?.componentId, change?.targetRevision]));
+
+  /** A different what-if moves the details to the first test it affects. */
+  const changeTo = (next) => {
+    if (next.componentId === change?.componentId && next.targetRevision === change?.targetRevision) return;
+    setChange(next);
+    setSelectedId(null);
+  };
 
   const callOnCase = async (name, payload) => {
     const succeeded = await run(name, { ...payload, caseId: record.id, version: record.version });
@@ -124,17 +152,20 @@ const App = () => {
   };
 
   const loadDemo = async () => {
-    if (await run('loadDemo')) setSelectedId('bend-displacement');
+    if (await run('loadDemo')) setSelectedId(null);
   };
   const resetDemo = async () => {
     if (await run('resetDemo')) {
       setChange({ componentId: 'fixture', targetRevision: 'F1' });
-      setSelectedId('bend-displacement');
+      setSelectedId(null);
     }
   };
-  const recordResult = (testId, result, note) => {
+  /** The note on screen goes with a result for the test it was written for, and is kept if saving fails. */
+  const recordResult = async (testId, result) => {
+    const text = testId === selected?.testId ? note.text : '';
     setSelectedId(testId);
-    return callOnCase('recordEvidence', { testId, result, note, ...change });
+    const saved = await callOnCase('recordEvidence', { testId, result, note: text.trim() || undefined, ...change });
+    if (saved) note.clear(text);
   };
   const askRovo = () =>
     rovo
@@ -150,8 +181,10 @@ const App = () => {
     if (problem) {
       return (
         <SectionMessage appearance="error" title="Retest Map could not load">
-          <Text>{problem.message}</Text>
-          <Button onClick={() => run('open')}>Try again</Button>
+          <Stack space="space.100">
+            <Text>{problem.message}</Text>
+            <Inline><Button onClick={() => run('open')}>Try again</Button></Inline>
+          </Stack>
         </SectionMessage>
       );
     }
@@ -159,10 +192,6 @@ const App = () => {
   }
 
   const demoLoaded = view.cases.some((entry) => entry.id === DEMO_CASE_ID);
-  const selected =
-    evaluation?.tests.find((test) => test.testId === selectedId) ??
-    evaluation?.tests.find((test) => test.verdict !== 'Reusable') ??
-    evaluation?.tests[0];
 
   return (
     <Stack space="space.300">
@@ -210,7 +239,9 @@ const App = () => {
       {problem && (
         <SectionMessage appearance="error" title="That did not work"><Text>{problem.message}</Text></SectionMessage>
       )}
-      {!problem && view.message && <SectionMessage appearance="success"><Text>{view.message}</Text></SectionMessage>}
+      {!problem && view.message && (
+        <SectionMessage appearance={view.needsAttention ? 'warning' : 'success'}><Text>{view.message}</Text></SectionMessage>
+      )}
 
       {!record && (
         <Stack space="space.200" alignInline="center">
@@ -229,8 +260,9 @@ const App = () => {
 
       {record && evaluation && (
         <Stack space="space.300">
-          <ChangeControls record={record} change={change} onChange={setChange} />
+          <ChangeControls record={record} change={change} onChange={changeTo} />
           <SummaryStrip evaluation={evaluation} />
+          <JiraCheckNotice jira={jira} />
           <Inline space="space.300" rowSpace="space.300" alignBlock="start" grow="fill" shouldWrap>
             <Box xcss={tableColumn}>
               <ImpactTable
@@ -246,11 +278,11 @@ const App = () => {
             {selected && (
               <Box xcss={detailColumn}>
                 <DetailPanel
-                  key={selected.testId}
                   record={record}
                   evaluation={evaluation}
                   test={selected}
                   busy={busy}
+                  note={note}
                   onRecord={recordResult}
                   onAcceptProcedure={(testId, procedureRevision) => callOnCase('acceptProcedure', { testId, procedureRevision })}
                 />
@@ -262,9 +294,11 @@ const App = () => {
 
       {record && !evaluation && (
         <SectionMessage appearance="information" title="Describe what your tests depend on">
-          <Text>1. Add the components that can change, each with its current revision.</Text>
-          <Text>2. Add the tests and choose the components they use.</Text>
-          <Text>3. Record the results you already have. Then pick a change and compare.</Text>
+          <Stack space="space.050">
+            <Text>1. Add the components that can change, each with its current revision.</Text>
+            <Text>2. Add the tests and choose the components they use.</Text>
+            <Text>3. Record the results you already have. Then pick a change and compare.</Text>
+          </Stack>
         </SectionMessage>
       )}
 
@@ -289,6 +323,7 @@ const App = () => {
                 <RovoPanel
                   record={record}
                   evaluation={evaluation}
+                  jira={jira}
                   busy={busy}
                   rovoEnabled={rovoEnabled}
                   onAskRovo={askRovo}

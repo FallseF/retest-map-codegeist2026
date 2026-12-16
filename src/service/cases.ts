@@ -3,35 +3,48 @@ import { buildDemoCase, DEMO_CASE_ID } from '../demo/scenario';
 import {
   indexComponents,
   resolveDependencyClosure,
+  resolveRevision,
   takeSnapshot,
   type CaseRecord,
   type ComponentNode,
   type EvidenceResult,
-  type IssueLink,
   type TestRecord,
 } from '../engine';
 import { AppError } from '../errors';
-import { createIssues, deleteIssue, linkTestsToChange, readIssue } from '../jira/client';
+import { readIssue } from '../jira/client';
 import type { CaseStore } from '../storage/caseStore';
 
 const LIMITS = { components: 40, tests: 100 } as const;
+const MAX_ATTEMPTS = 8;
 
 const now = (): string => new Date().toISOString();
 
-/** Applies `change` to a fresh copy and saves it, refusing to overwrite a newer version. */
-async function update(
+/**
+ * Applies `change` to the newest stored case and saves it. With `expectedVersion`, an edit
+ * made from an older view is refused. Without it, the edit is repeated on the newer case.
+ * `change` may run more than once, so it must not have side effects.
+ */
+export async function update(
   store: CaseStore,
   caseId: string,
   expectedVersion: number | undefined,
-  change: (draft: CaseRecord) => void,
+  change: (draft: CaseRecord) => CaseRecord | void,
 ): Promise<CaseRecord> {
-  const current = await store.require(caseId);
-  if (expectedVersion !== undefined && expectedVersion !== current.version) {
-    throw new AppError('CASE_CHANGED', 'This case was changed in another tab. The latest version is shown now; repeat your edit.');
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const current = await store.require(caseId);
+    if (expectedVersion !== undefined && expectedVersion !== current.version) {
+      throw new AppError('CASE_CHANGED', 'This case was changed in another tab. The latest version is shown now; repeat your edit.');
+    }
+    const draft = structuredClone(current);
+    const next = change(draft) ?? draft;
+    if (JSON.stringify(next) === JSON.stringify(current)) return current;
+    const saved = await store.replace({ ...next, updatedAt: now() }, current.version);
+    if (saved) {
+      await store.open(saved);
+      return saved;
+    }
   }
-  const draft = structuredClone(current);
-  change(draft);
-  return store.save({ ...draft, version: current.version + 1, updatedAt: now() });
+  throw new AppError('CASE_CHANGED', 'Another tab is saving at the same time. Try again.');
 }
 
 function slugFor(name: string, taken: readonly string[]): string {
@@ -39,6 +52,20 @@ function slugFor(name: string, taken: readonly string[]): string {
   let slug = base;
   for (let suffix = 2; taken.includes(slug); suffix += 1) slug = `${base}-${suffix}`;
   return slug;
+}
+
+/**
+ * Every component id this case has ever used. Old results and unresolved references still
+ * name deleted components, so giving one of these ids to a new component would hand it
+ * results that were measured with something else.
+ */
+function usedComponentIds(record: CaseRecord): string[] {
+  return [
+    ...record.components.flatMap((component) => [component.id, ...component.dependsOn]),
+    ...record.tests.flatMap((test) => test.dependsOn),
+    ...record.evidence.flatMap((evidence) => evidence.snapshot.map((pair) => pair.componentId)),
+    ...record.retiredComponentIds,
+  ];
 }
 
 function requireTest(draft: CaseRecord, testId: string): TestRecord {
@@ -54,39 +81,32 @@ function requireUniqueName(name: string, others: ReadonlyArray<{ name: string }>
 }
 
 export async function loadDemo(store: CaseStore): Promise<CaseRecord> {
-  const existing = await store.find(DEMO_CASE_ID);
-  return store.save(existing ?? buildDemoCase(now()));
+  return store.create(buildDemoCase(now()));
 }
 
-/** Restores the four original results. Work items created for the demo stay linked. */
+/**
+ * Restores the demo to its first state, without any linked work item. Work items created for
+ * the demo stay on the cleanup list, so they can still be deleted.
+ */
 export async function resetDemo(store: CaseStore): Promise<CaseRecord> {
-  const existing = await store.find(DEMO_CASE_ID);
-  const fresh = buildDemoCase(now());
-  if (!existing) return store.save(fresh);
-  const created = new Set(existing.createdIssues.map((issue) => issue.id));
-  const keep = (issue: IssueLink | undefined): IssueLink | undefined => (issue && created.has(issue.id) ? issue : undefined);
-  const changeIssue = keep(existing.changeIssue);
-  return store.save({
-    ...fresh,
-    version: existing.version + 1,
-    createdIssues: existing.createdIssues,
-    ...(changeIssue ? { changeIssue } : {}),
-    tests: fresh.tests.map((test) => {
-      const issue = keep(existing.tests.find((candidate) => candidate.id === test.id)?.issue);
-      return issue ? { ...test, issue } : test;
-    }),
-  });
+  if (!(await store.find(DEMO_CASE_ID))) return loadDemo(store);
+  return update(store, DEMO_CASE_ID, undefined, ({ createdIssues, sampleOperation }) => ({
+    ...buildDemoCase(now()),
+    createdIssues,
+    ...(sampleOperation ? { sampleOperation } : {}),
+  }));
 }
 
 export async function createCase(store: CaseStore, title: string, subject: string): Promise<CaseRecord> {
   const timestamp = now();
-  return store.save({
+  return store.create({
     id: `CASE-${randomUUID().slice(0, 8).toUpperCase()}`,
     kind: 'live',
     title,
     subject,
     components: [],
     tests: [],
+    retiredComponentIds: [],
     evidence: [],
     createdIssues: [],
     version: 1,
@@ -96,11 +116,14 @@ export async function createCase(store: CaseStore, title: string, subject: strin
 }
 
 export async function deleteCase(store: CaseStore, caseId: string): Promise<void> {
-  const record = await store.require(caseId);
-  if (record.createdIssues.length > 0) {
-    throw new AppError('CLEANUP_REQUIRED', 'Delete the sample Jira work items first, so none are left behind.');
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const record = await store.require(caseId);
+    if (record.createdIssues.length > 0 || record.sampleOperation) {
+      throw new AppError('CLEANUP_REQUIRED', 'Clean up the sample Jira work items first, so none are left behind.');
+    }
+    if (await store.remove(record)) return;
   }
-  await store.remove(caseId);
+  throw new AppError('CASE_CHANGED', 'Another tab is saving at the same time. Try again.');
 }
 
 export interface ComponentInput {
@@ -121,7 +144,7 @@ export async function saveComponent(
     const others = draft.components.filter((component) => component.id !== input.id);
     requireUniqueName(input.name, others);
     const node: ComponentNode = {
-      id: input.id ?? slugFor(input.name, draft.components.map((component) => component.id)),
+      id: input.id ?? slugFor(input.name, usedComponentIds(draft)),
       name: input.name,
       currentRevision: input.currentRevision,
       candidateRevisions: input.candidateRevisions.filter((revision) => revision !== input.currentRevision),
@@ -148,7 +171,10 @@ export async function deleteComponent(
   componentId: string,
 ): Promise<CaseRecord> {
   return update(store, caseId, version, (draft) => {
-    draft.components = draft.components.filter((component) => component.id !== componentId);
+    const kept = draft.components.filter((component) => component.id !== componentId);
+    if (kept.length === draft.components.length) return;
+    draft.components = kept;
+    draft.retiredComponentIds = [...new Set([...draft.retiredComponentIds, componentId])];
   });
 }
 
@@ -238,6 +264,16 @@ export async function recordEvidence(
     const components = indexComponents(draft.components);
     const changed = draft.components.find((component) => component.id === input.componentId);
     if (!changed) throw new AppError('INVALID_INPUT', 'The changed component is no longer in this case.');
+    const match = resolveRevision(changed, input.targetRevision);
+    if (match.status !== 'ok') {
+      throw new AppError(
+        'INVALID_INPUT',
+        match.status === 'ambiguous'
+          ? `"${input.targetRevision}" matches several revisions of ${changed.name}: ${match.candidates.join(', ')}. Choose one of them.`
+          : 'Target revision is required.',
+      );
+    }
+    const targetRevision = match.revision;
     const closure = resolveDependencyClosure(test.dependsOn, components);
     if (closure.status !== 'ok' || closure.componentIds.length === 0) {
       throw new AppError('INVALID_INPUT', 'Fix the dependencies of this test first. A result without known revisions cannot be reused later.');
@@ -248,7 +284,7 @@ export async function recordEvidence(
       id: `EV-${sequence}`,
       testId: test.id,
       result: input.result,
-      snapshot: takeSnapshot(closure.componentIds, components, input),
+      snapshot: takeSnapshot(closure.componentIds, components, { componentId: changed.id, targetRevision }),
       procedureRevision: test.procedureRevision,
       // Clock skew between invocations must not let an older result look newer.
       recordedAt: new Date(Math.max(Date.now(), newest)).toISOString(),
@@ -256,7 +292,7 @@ export async function recordEvidence(
       ...(input.note ? { note: input.note } : {}),
     });
     const known = [changed.currentRevision, ...changed.candidateRevisions];
-    if (!known.includes(input.targetRevision)) changed.candidateRevisions.push(input.targetRevision);
+    if (!known.includes(targetRevision)) changed.candidateRevisions.push(targetRevision);
   });
 }
 
@@ -286,68 +322,4 @@ export async function unlinkIssue(
     if (testId === null) delete draft.changeIssue;
     else delete requireTest(draft, testId).issue;
   });
-}
-
-export interface SampleIssueOutcome {
-  record: CaseRecord;
-  message: string;
-}
-
-/** Creates one work item for the change and one per demo test, in a project the user picked. */
-export async function createSampleIssues(store: CaseStore, projectId: string): Promise<SampleIssueOutcome> {
-  const record = await store.require(DEMO_CASE_ID);
-  if (record.createdIssues.length > 0) {
-    return { record, message: 'The sample work items already exist. Nothing was created.' };
-  }
-  const { created, problem } = await createIssues(projectId, [
-    { summary: `[Retest Map sample] ${record.title}`, description: 'Synthetic engineering change created by Retest Map. Delete it from the Retest Map page.' },
-    ...record.tests.map((test) => ({
-      summary: `[Retest Map sample] ${test.name}`,
-      description: 'Synthetic test record created by Retest Map. Delete it from the Retest Map page.',
-    })),
-  ]);
-  const [changeIssue, ...testIssues] = created;
-  const saved = await update(store, record.id, undefined, (draft) => {
-    draft.createdIssues = created.filter((issue): issue is IssueLink => issue !== null);
-    if (changeIssue) draft.changeIssue = changeIssue;
-    record.tests.forEach((test, position) => {
-      const issue = testIssues[position];
-      const target = draft.tests.find((candidate) => candidate.id === test.id);
-      if (issue && target) target.issue = issue;
-    });
-  });
-  const linked =
-    changeIssue !== null &&
-    changeIssue !== undefined &&
-    (await linkTestsToChange(changeIssue, testIssues.filter((issue): issue is IssueLink => issue !== null)).catch(() => false));
-  return {
-    record: saved,
-    message: [
-      `Created ${saved.createdIssues.length} work items.`,
-      problem ? `Jira rejected some: ${problem}` : '',
-      linked ? '' : 'They could not be linked to each other on this site.',
-    ].filter(Boolean).join(' '),
-  };
-}
-
-/** Deletes only work items this app created for the caller's demo, and keeps any Jira refuses to delete. */
-export async function deleteSampleIssues(store: CaseStore): Promise<SampleIssueOutcome> {
-  const record = await store.require(DEMO_CASE_ID);
-  const outcomes = await Promise.all(
-    record.createdIssues.map(async (issue) => ({ issue, deleted: await deleteIssue(issue.id).catch(() => false) })),
-  );
-  const deletedIds = new Set(outcomes.filter((outcome) => outcome.deleted).map((outcome) => outcome.issue.id));
-  const saved = await update(store, record.id, undefined, (draft) => {
-    draft.createdIssues = draft.createdIssues.filter((issue) => !deletedIds.has(issue.id));
-    if (draft.changeIssue && deletedIds.has(draft.changeIssue.id)) delete draft.changeIssue;
-    for (const test of draft.tests) if (test.issue && deletedIds.has(test.issue.id)) delete test.issue;
-  });
-  const left = saved.createdIssues.map((issue) => issue.key);
-  return {
-    record: saved,
-    message:
-      left.length === 0
-        ? `Deleted ${deletedIds.size} work items.`
-        : `Deleted ${deletedIds.size} work items. Jira did not allow deleting ${left.join(', ')}; ask a project admin.`,
-  };
 }
