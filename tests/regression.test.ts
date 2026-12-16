@@ -333,13 +333,31 @@ describe('P0-5: simultaneous requests', () => {
     const lookalikes = [
       forge.addIssue({ ...copy, key: 'LAB-901', creator: BOB }),
       forge.addIssue({ ...copy, key: 'LAB-902', created: '2026-01-01T00:00:00.000Z' }),
+      forge.addIssue({ ...copy, key: 'LAB-904', created: new Date(Date.now() + 600_000).toISOString() }),
       forge.addIssue({ ...copy, key: 'LAB-903', summary: `CLONE - ${copy.summary}` }),
     ];
-    editStored(DEMO_KEY, (stored) => { stored.sampleOperation.startedAt = new Date(Date.now() - 180_000).toISOString(); });
+    editStored(DEMO_KEY, (stored) => { stored.sampleOperation.startedAt = new Date(Date.now() - 125_000).toISOString(); });
     const { case: record } = await callOk(ALICE, 'reconcileSampleIssues');
     expect(record.createdIssues.map((issue: any) => issue.key)).toEqual(['LAB-1', 'LAB-3', 'LAB-4', 'LAB-5']);
     await callOk(ALICE, 'deleteSampleIssues');
     expect([...forge.issues.values()]).toEqual(lookalikes);
+  });
+
+  it('takes neither of two work items that fit equally well, and names them', async () => {
+    await callOk(ALICE, 'loadDemo');
+    forge.faults = [{ path: BULK, answer: 'network', afterEffect: true }];
+    await call(ALICE, 'createSampleIssues', { projectId: '20001' });
+    forge.faults = [];
+    const [, original] = [...forge.issues.values()];
+    const { id: _id, ...copy } = original!;
+    const twin = forge.addIssue({ ...copy, key: 'LAB-901' });
+    editStored(DEMO_KEY, (stored) => { stored.sampleOperation.startedAt = new Date(Date.now() - 125_000).toISOString(); });
+    const { case: record, message, needsAttention } = await callOk(ALICE, 'reconcileSampleIssues');
+    expect(record.createdIssues.map((issue: any) => issue.key)).toEqual(['LAB-1', 'LAB-3', 'LAB-4', 'LAB-5']);
+    expect(message).toContain('LAB-2 and LAB-901 look the same, so this app does not track them.');
+    expect(needsAttention).toBe(true);
+    await callOk(ALICE, 'deleteSampleIssues');
+    expect([...forge.issues.keys()]).toEqual([original!.id, twin.id]);
   });
 
   it('recovers them after the result could not be saved', async () => {

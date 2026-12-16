@@ -123,8 +123,8 @@ async function finish(
   if (created.length === 0) {
     return {
       record,
-      message: 'Jira shows no work item from the unfinished attempt. You can create the sample work items again.',
-      needsAttention: false,
+      message: problem ?? 'Jira shows no work item from the unfinished attempt. You can create the sample work items again.',
+      needsAttention: problem !== null,
     };
   }
   const linksSkippedReason = await linkToChange(record, operation, issues);
@@ -134,7 +134,7 @@ async function finish(
     message: [
       `${verb} ${plural(created.length)}.`,
       created.length < issues.length ? `${issues.length - created.length} of ${issues.length} are missing.` : '',
-      problem ? `Jira rejected some: ${problem}` : '',
+      problem ?? '',
       linksSkippedReason ? `Not all Jira links were added: ${linksSkippedReason}` : '',
     ].filter(Boolean).join(' '),
   };

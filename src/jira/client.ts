@@ -184,6 +184,8 @@ const toDocument = (text: string): unknown => ({
 const summaryWithLabel = (name: string): string => `[Retest Map sample] ${name}`;
 const summaryWithMarker = (marker: string, name: string): string => `[Retest Map sample ${marker}] ${name}`;
 
+/** All work items come from one request, which ends with the Forge invocation that sent it. */
+const CREATION_WINDOW_MS = 2 * 60_000;
 /** Forge and Jira clocks may differ a little. */
 const CLOCK_TOLERANCE_MS = 60_000;
 
@@ -234,7 +236,7 @@ export async function createSampleIssues(projectId: string, marker: string, name
   const queue = created.map(({ id, key }) => ({ id, key }));
   return {
     issues: names.map((_, position) => (rejected.has(position) ? null : (queue.shift() ?? null))),
-    problem: rejected.size > 0 ? describeJiraError(result.errors?.[0]?.elementErrors, status) : null,
+    problem: rejected.size > 0 ? `Jira rejected some: ${describeJiraError(result.errors?.[0]?.elementErrors, status)}` : null,
   };
 }
 
@@ -252,7 +254,8 @@ export interface SampleAttempt {
  *
  * What is found here can later be deleted, and anyone who sees the marker in Jira can copy
  * it. So the marker alone proves nothing: the creator and the creation time, which nobody
- * can edit, and the exact summary have to match as well. That also rules out clones.
+ * can edit, and the exact summary have to match as well. That also rules out clones. If two
+ * work items still fit the same name, neither is taken, because a guess could delete the wrong one.
  */
 export async function findSampleIssues({ projectId, marker, names, startedAt, accountId }: SampleAttempt): Promise<SampleIssues> {
   const { status, body } = await request(route`/rest/api/3/search/jql`, {
@@ -265,19 +268,28 @@ export async function findSampleIssues({ projectId, marker, names, startedAt, ac
   });
   if (!succeeded(status)) throw failure(body, status);
   const earliest = Date.parse(startedAt) - CLOCK_TOLERANCE_MS;
-  const own = ((body as { issues?: JiraIssue[] }).issues ?? []).filter(
-    ({ fields }) => fields?.creator?.accountId === accountId && Date.parse(fields.created ?? '') >= earliest,
-  );
+  const latest = Date.parse(startedAt) + CREATION_WINDOW_MS + CLOCK_TOLERANCE_MS;
+  const own = ((body as { issues?: JiraIssue[] }).issues ?? []).filter(({ fields }) => {
+    const created = Date.parse(fields?.created ?? '');
+    return fields?.creator?.accountId === accountId && created >= earliest && created <= latest;
+  });
+  const ambiguous: string[] = [];
+  const issues = names.map((name) => {
+    const matches = own.filter(
+      ({ fields }) =>
+        fields?.summary === summaryWithMarker(marker, name) ||
+        (fields?.summary === summaryWithLabel(name) && fields.labels?.includes(marker)),
+    );
+    if (matches.length > 1) ambiguous.push(matches.map((match) => match.key).join(' and '));
+    const [match] = matches;
+    return match && matches.length === 1 ? { id: match.id, key: match.key } : null;
+  });
   return {
-    issues: names.map((name) => {
-      const match = own.find(
-        ({ fields }) =>
-          fields?.summary === summaryWithMarker(marker, name) ||
-          (fields?.summary === summaryWithLabel(name) && fields.labels?.includes(marker)),
-      );
-      return match ? { id: match.id, key: match.key } : null;
-    }),
-    problem: null,
+    issues,
+    problem:
+      ambiguous.length > 0
+        ? `${ambiguous.join('; ')} look the same, so this app does not track them. Delete the ones you do not need in Jira.`
+        : null,
   };
 }
 
