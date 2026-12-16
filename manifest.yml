@@ -1,6 +1,5 @@
 app:
-  # `forge register` replaces this placeholder with the owner's app id.
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/3b1266bb-85f9-406b-b7a8-ab09ce96774b
   runtime:
     name: nodejs24.x
     architecture: arm64
@@ -18,8 +17,6 @@ permissions:
     - read:jira-work
     # Only used by "Create sample work items" and its cleanup button.
     - write:jira-work
-    # Optional: suggests related work items. The app falls back to Jira issue links.
-    - read:graph:issue:jira
 modules:
   jira:globalPage:
     - key: retest-map-page
@@ -33,13 +30,16 @@ modules:
       name: Preview retest impact
       function: preview-retest-fn
       actionVerb: GET
-      description: Return which tests must be rerun if a component changes revision. Gives a verdict, reason code, dependency path and evidence for each test. Read-only.
+      description: Return which tests must be rerun if a component changes revision.
+        Gives a verdict, reason code, dependency path and evidence for each
+        test. Read-only.
       inputs:
         caseId:
           title: Case ID
           type: string
           required: false
-          description: Retest Map case, for example ECO-104. Leave empty to use the case the user last opened.
+          description: Retest Map case, for example ECO-104. Leave empty to use the case
+            the user last opened.
         componentId:
           title: Component
           type: string
@@ -60,7 +60,8 @@ modules:
   rovo:agent:
     - key: retest-agent
       name: Retest Reviewer
-      description: Explains which test results still count after a component changes revision
+      description: Explains which test results still count after a component changes
+        revision
       prompt: |
         You help test engineers decide which recorded results still count after a component changes revision.
 

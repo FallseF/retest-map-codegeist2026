@@ -1,4 +1,4 @@
-/** In-memory stand-ins for Forge KVS, Jira REST and Teamwork Graph, shared by all tests. */
+/** In-memory stand-ins for Forge KVS and Jira REST, shared by all tests. */
 
 export interface FakeIssue {
   id: string;
@@ -33,9 +33,6 @@ export const forge = {
   storage,
   issues: new Map<string, FakeIssue>(),
   requests: [] as RecordedRequest[],
-  graphCalls: [] as Array<{ query: string; variables: unknown; operationName: string | undefined }>,
-  /** Answers for Teamwork Graph, in call order. The last one repeats. */
-  graphAnswers: [] as Array<() => Response>,
   jiraDown: false,
   faults: [] as Fault[],
   linkTypes: [{ id: '1', name: 'Relates', outward: 'relates to' }, { id: '2', name: 'Blocks', outward: 'blocks' }],
@@ -63,8 +60,6 @@ export const forge = {
     storage.clear();
     this.issues.clear();
     this.requests = [];
-    this.graphCalls = [];
-    this.graphAnswers = [];
     this.jiraDown = false;
     this.faults = [];
     this.linkTypes = [{ id: '1', name: 'Relates', outward: 'relates to' }, { id: '2', name: 'Blocks', outward: 'blocks' }];
@@ -218,11 +213,6 @@ export const fakeApi = {
       if (fault.answer === 'network') throw new Error('socket hang up');
       if (fault.answer === 'notAuthorized') throw Object.assign(new Error('Authentication Required'), { name: 'NEEDS_AUTHENTICATION_ERR' });
       return json(fault.answer, { errorMessages: ['Simulated failure.'] });
-    },
-    requestTeamworkGraph: async (query: string, variables: unknown, operationName?: string): Promise<Response> => {
-      forge.graphCalls.push({ query, variables, operationName });
-      const answer = forge.graphAnswers[Math.min(forge.graphCalls.length, forge.graphAnswers.length) - 1];
-      return answer ? answer() : json(200, { data: { jiraWorkItemHierarchy: { edges: [], pageInfo: { hasNextPage: false } } } });
     },
   }),
 };

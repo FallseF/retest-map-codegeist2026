@@ -154,9 +154,15 @@ const SampleWorkItems = ({ record, busy, call, ask }) => {
 };
 
 export const JiraPanel = ({ record, jira, busy, call, ask }) => {
-  const [related, setRelated] = useState(null);
+  const [found, setFound] = useState(null);
+  // The list is only valid for the case version and the change it was looked up for.
+  const signature = JSON.stringify([record.id, record.version, record.changeIssue?.key]);
+  const related = found?.signature === signature ? found : null;
   const registered = new Set([record.changeIssue, ...record.tests.map((test) => test.issue)].filter(Boolean).map((issue) => issue.id));
-  const findRelated = async () => setRelated(await ask('findRelated', { caseId: record.id }));
+  const findRelated = async () => {
+    const result = await ask('findRelated', { caseId: record.id });
+    setFound(result && { ...result, signature });
+  };
   return (
     <Stack space="space.300">
       <JiraCheckNotice jira={jira} />
@@ -203,7 +209,7 @@ export const JiraPanel = ({ record, jira, busy, call, ask }) => {
       <Stack space="space.100">
         <Heading as="h3" size="small">Tests you may have missed</Heading>
         <Text color="color.text.subtle">
-          Looks up work items around the linked change. They affect no verdict until you register a test for them.
+          Lists the work items that are linked to the change in Jira. They affect no verdict until you register a test for them.
         </Text>
         <Inline><Button isDisabled={busy || !record.changeIssue} onClick={findRelated}>Find related work items</Button></Inline>
         {!record.changeIssue && <Text size="small">Link the change to a work item first.</Text>}
@@ -212,11 +218,10 @@ export const JiraPanel = ({ record, jira, busy, call, ask }) => {
             <Inline space="space.100" alignBlock="center" shouldWrap>
               <Text>Source:</Text>
               <Lozenge appearance="inprogress">{related.source}</Lozenge>
-              <Text size="small" color="color.text.subtle">{related.note}</Text>
             </Inline>
-            {related.issues.length === 0 && <Text>No links found. This does not prove that no test is missing.</Text>}
+            {related.issues.length === 0 && <Text>The change has no linked work items yet. This does not prove that no test is missing.</Text>}
             {related.issues.map((issue) => (
-              <Inline key={issue.id} space="space.100" alignBlock="center" shouldWrap>
+              <Inline key={`${issue.id}-${issue.relation}`} space="space.100" alignBlock="center" shouldWrap>
                 <Link href={`/browse/${issue.key}`} openNewTab>{issue.key}</Link>
                 <Text>{issue.summary}</Text>
                 <Text size="small" color="color.text.subtle">{issue.relation}</Text>

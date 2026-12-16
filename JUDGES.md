@@ -2,7 +2,7 @@
 
 **Install link:** _added after the production deployment_
 
-You need a Jira Cloud site. The app asks for one Teamwork Graph permission, so an organization admin has to approve the installation. Allow up to two minutes. If Jira reports a failed installation, check **Apps** first, because the app may be there already. The first page load can take a few seconds.
+You need a Jira Cloud site where you may install apps. Allow up to two minutes. If Jira reports a failed installation, check **Apps** first, because the app may be there already. The first page load can take a few seconds.
 
 The steps are in three parts. Part 1 needs no project, API key or chat setup. Part 2 needs Rovo. Part 3 creates work items in a Jira project and removes them again. Each part starts with **Reset Demo**, so you can do them in any order or repeat them. Finish the cleanup in part 3 before you repeat that part.
 
@@ -37,7 +37,9 @@ Choose **Reset Demo** before each row.
 2. Under **What changes?**, choose **Fixture**, then **F1 -> F2**. **Ask Rovo** uses the change selected on the page, and the reset has set it back to F1.
 3. Choose **Ask Rovo**. The agent explains the same two reruns as the page.
 
-You can also open Rovo Chat in Jira, select **Retest Reviewer**, and paste this. It does not depend on the selection on the page:
+   If Rovo Chat does not open from this page, click **Open Rovo Chat** in the top bar -> **Menu** -> **View all agents** -> **All agents** -> **Retest Reviewer**.
+
+If you opened the agent from the top bar, paste this. It does not depend on the selection on the page:
 
 ```text
 Can I reuse the bend test after the fixture changes to F2? Use case ECO-104 and show the dependency path.
@@ -77,7 +79,7 @@ If the client repeats `User consent required`, ask the Retest Reviewer agent one
 1. Choose **Reset Demo**, then **Fixture** and **F1 -> F2**.
 2. Open the **Jira work items** tab. It lists the five work items it would create. Choose **Create sample Jira work items...**, pick a project, and choose **Create**. The app uses a work type that the project allows.
 3. The impact table now shows each key with its live status. Move one to Done in Jira and reload the page. The status changes and the verdict does not, because a Done status is not a test result.
-4. Choose **Find related work items**. The source is shown as Teamwork Graph or Jira REST fallback. New work items take several minutes to appear in Teamwork Graph, so expect the fallback at first.
+4. Choose **Find related work items**. It lists the four test work items, which block the change in Jira, each marked **Registered**. The list disappears when the case changes, for example after the cleanup below.
 5. Delete the work item of the bend test in Jira and reload. The test turns Unknown with `SOURCE_UNREADABLE`, and a warning appears above the table.
 
 Clean up:

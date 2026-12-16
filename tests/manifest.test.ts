@@ -24,7 +24,7 @@ describe('manifest', () => {
 
   it('asks for Jira only, with no egress, licensing or LLM', () => {
     expect(manifest.permissions).toEqual({
-      scopes: ['storage:app', 'read:jira-work', 'write:jira-work', 'read:graph:issue:jira'],
+      scopes: ['storage:app', 'read:jira-work', 'write:jira-work'],
     });
     expect(manifest.app.licensing).toBeUndefined();
     expect(Object.keys(manifest.modules).sort()).toEqual(['action', 'function', 'jira:globalPage', 'rovo:agent', 'rovo:mcp', 'rovo:skill']);

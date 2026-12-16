@@ -1,4 +1,4 @@
-/** One block per finding of the independent reviews: first of commit 01daab9, then of b676975. */
+/** One block per finding of the independent reviews: first of commit 01daab9, then of b676975. Last, the first run on a real site. */
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_PAYLOAD_BYTES, type PreviewSuccess } from '../src/actions/previewRetest';
 import { evaluateRetest } from '../src/engine';
@@ -760,14 +760,8 @@ describe('P1-5: related work items survive a failing detail lookup', () => {
   it.each(['network', 500, 403] as const)('reads the Jira links when bulkfetch fails with %s', async (answer) => {
     await callOk(ALICE, 'loadDemo');
     await createSamples(ALICE);
-    const extra = forge.addIssue({ key: 'LAB-50' });
-    forge.graphAnswers = [() => new Response(JSON.stringify({
-      data: { jiraWorkItemHierarchy: { edges: [{ node: { id: `ari:cloud:jira:site:issue/${extra.id}` } }], pageInfo: { hasNextPage: false } } },
-    }))];
     forge.faults = [{ path: /bulkfetch/, answer }];
     const result = await callOk(ALICE, 'findRelated', { caseId: DEMO });
-    expect(result.source).toBe('Jira REST fallback');
-    expect(result.note).toContain('the details of its work items could not be read');
     expect(result.issues.map((issue: any) => issue.key)).toEqual(['LAB-2', 'LAB-3', 'LAB-4', 'LAB-5']);
   });
 });
@@ -1007,5 +1001,55 @@ describe('b676975-5: an old tab creates and deletes nothing it does not show', (
     }
     expect(forge.issues.size).toBe(5);
     expect(jiraWrites()).toBe(1);
+  });
+});
+
+describe('real site: related work items disappear once the case changes', () => {
+  const LISTED = 'Source: Jira issue links';
+  const pageWithList = async (): Promise<Page> => {
+    await callOk(ALICE, 'loadDemo');
+    const { case: record } = await createSamples(ALICE);
+    forge.addIssue({ key: 'LAB-50', summary: 'Leak test', blocks: [record.changeIssue.id] });
+    const page = await Page.open(ALICE);
+    await page.click('Find related work items');
+    expect(page.text()).toContain(LISTED);
+    expect(page.text()).toContain('Leak test is blocked by Not registered');
+    return page;
+  };
+
+  it.each([
+    ['deleting the sample work items', 'Delete sample Jira work items'],
+    ['unlinking the change', 'Unlink'],
+    ['resetting the demo', 'Reset Demo'],
+  ])('after %s', async (_name, button) => {
+    const page = await pageWithList();
+    await page.click(button);
+    expect(page.text()).not.toContain(LISTED);
+    expect(page.text()).not.toContain('Leak test');
+    expect(page.button('Find related work items').props.isDisabled).toBe(true);
+  });
+
+  it('after another edit, and can be looked up again', async () => {
+    const page = await pageWithList();
+    await page.click('Unlink', page.all('Inline').find((node) => page.text(node).startsWith('Visual Inspection') && page.text(node).endsWith('Unlink')));
+    expect(page.text()).not.toContain(LISTED);
+    await page.click('Find related work items');
+    expect(page.text()).toContain('is blocked by Not registered');
+  });
+
+  it('stays while only the what-if changes', async () => {
+    const page = await pageWithList();
+    await page.click('F1 -> F2');
+    expect(page.text()).toContain(LISTED);
+  });
+
+  it('says so calmly when the change has no links', async () => {
+    forge.addIssue({ key: 'LAB-60' });
+    await callOk(ALICE, 'loadDemo');
+    await callOk(ALICE, 'linkIssue', { caseId: DEMO, issueKey: 'LAB-60' });
+    const page = await Page.open(ALICE);
+    await page.click('Find related work items');
+    expect(page.text()).toContain('The change has no linked work items yet.');
+    expect(page.text()).not.toContain('That did not work');
   });
 });

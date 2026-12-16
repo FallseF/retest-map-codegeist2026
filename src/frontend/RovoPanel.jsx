@@ -19,7 +19,14 @@ export const RovoPanel = ({ record, evaluation, jira, busy, rovoEnabled, onAskRo
         <Text color="color.text.subtle">The Retest Reviewer agent calls the same rules as this page. It can read your cases but not change them.</Text>
         <CodeBlock language="text" text={rovoPrompt(record.id, change)} shouldWrapLongLines />
         {rovoEnabled
-          ? <Inline><Button onClick={onAskRovo}>Ask Rovo</Button></Inline>
+          ? (
+            <Stack space="space.050">
+              <Inline><Button onClick={onAskRovo}>Ask Rovo</Button></Inline>
+              <Text size="small" color="color.text.subtle">
+                {'If Rovo Chat does not open from this page, click Open Rovo Chat in the top bar -> Menu -> View all agents -> All agents -> Retest Reviewer.'}
+              </Text>
+            </Stack>
+          )
           : <Text size="small">Rovo is not available on this site. Everything on this page works without it.</Text>}
       </Stack>
       <Stack space="space.100">

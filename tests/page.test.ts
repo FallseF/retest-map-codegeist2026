@@ -82,6 +82,11 @@ describe('Rovo', () => {
     }]);
   });
 
+  it('says next to the button how to reach the agent from the top bar', async () => {
+    const page = await loadDemo();
+    expect(page.text()).toContain('Ask Rovo If Rovo Chat does not open from this page, click Open Rovo Chat in the top bar -> Menu -> View all agents -> All agents -> Retest Reviewer.');
+  });
+
   it('hides the button where Rovo is off', async () => {
     const page = await loadDemo({ rovoEnabled: false });
     expect(() => page.button('Ask Rovo')).toThrow();
@@ -158,7 +163,7 @@ describe('Jira panel', () => {
     expect(page.row(IMPACT, 'Bend Displacement Test LAB-2 To Do')).toBeDefined();
 
     await page.click('Find related work items');
-    expect(page.text()).toContain('Jira REST fallback');
+    expect(page.text()).toContain('Source: Jira issue links');
     expect(page.text()).toContain('is blocked by Registered');
 
     await page.click('Delete sample Jira work items');

@@ -25,13 +25,10 @@ interface Call {
   store: CaseStore;
   /** From the Forge invocation context. Payload values are never used as identity. */
   accountId: string;
-  cloudId: string | undefined;
 }
 
 interface RequestContext {
   accountId?: string;
-  cloudId?: string;
-  installContext?: string;
 }
 
 /** The whole page state after a call: case list, open case, and live Jira details. */
@@ -167,12 +164,12 @@ const handlers: Record<string, (call: Call) => Promise<object>> = {
     const { record, message, needsAttention } = await samples.dismissUnverifiedIssues(store, versionOf(payload), issueIds);
     return toView(store, record, message, needsAttention);
   },
-  async findRelated({ store, payload, cloudId }) {
+  async findRelated({ store, payload }) {
     const record = await store.require(caseIdOf(payload));
     if (!record.changeIssue) {
       throw new AppError('INVALID_INPUT', 'Link the change to a Jira work item first.');
     }
-    return findRelatedIssues(record.changeIssue, cloudId);
+    return findRelatedIssues(record.changeIssue);
   },
   async previewTool({ accountId, payload }) {
     return previewForAccount(accountId, payload);
@@ -186,14 +183,13 @@ const READ_ONLY = new Set(['open', 'listProjects', 'findRelated', 'previewTool']
 function guard(name: string, handler: (call: Call) => Promise<object>) {
   return async (request: { payload?: Payload; context: RequestContext }): Promise<object> => {
     try {
-      const { accountId, cloudId, installContext } = request.context;
+      const { accountId } = request.context;
       const store = new CaseStore(accountId);
       const work = (): Promise<object> =>
         handler({
           payload: request.payload ?? {},
           store,
           accountId: store.accountId,
-          cloudId: installContext?.match(/^ari:cloud:jira::site\/(.+)$/)?.[1] ?? cloudId,
         });
       return { ok: true, data: await (READ_ONLY.has(name) ? work() : serialize(store.accountId, work)) };
     } catch (error) {

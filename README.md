@@ -13,7 +13,6 @@ flowchart LR
   subgraph Jira
     Page["Retest Map page<br/>UI Kit, jira:globalPage"]
     Issues[("Work items")]
-    TWG[("Teamwork Graph")]
   end
   subgraph Rovo
     Agent["rovo:agent<br/>Retest Reviewer"]
@@ -28,7 +27,6 @@ flowchart LR
   Action --> Store
   Resolver -->|as the user| Issues
   Action -->|as the user| Issues
-  Resolver -.->|suggestions only| TWG
   Page --> Engine
   Action --> Engine["src/engine<br/>pure functions"]
 ```
@@ -60,9 +58,8 @@ A typed revision is matched to the registered ones without regard to case, by on
 | Scope | Used for |
 |---|---|
 | `storage:app` | Cases, in Forge KVS |
-| `read:jira-work` | Live key and status of linked work items, always as the current user. Finding sample work items again after an interrupted attempt. |
+| `read:jira-work` | Live key and status of linked work items, always as the current user. The work items linked to the change, as suggestions for tests that may be missing. Finding sample work items again after an interrupted attempt. |
 | `write:jira-work` | "Create sample Jira work items" and deleting those same items. Nothing else writes to Jira. |
-| `read:graph:issue:jira` | Suggestions for tests that may be missing. Falls back to Jira issue links and shows which source answered. |
 
 - The app has no external egress, no remote backend and no LLM calls of its own.
 - KVS keys contain the caller's account ID, which is taken from the Forge invocation context. Account IDs in tool input are ignored, and another person's case ID resolves to nothing.
@@ -92,7 +89,7 @@ Creating and deleting sample work items only works from a page that shows the cu
 | `src/engine/` | Types, dependency resolution, verdict rules. No Forge imports. |
 | `src/actions/previewRetest.ts` | The shared action |
 | `src/resolver.ts`, `src/service/` | Page functions, validation, case edits |
-| `src/storage/`, `src/jira/`, `src/demo/` | KVS access and versioning, Jira REST and Teamwork Graph, demo data |
+| `src/storage/`, `src/jira/`, `src/demo/` | KVS access and versioning, Jira REST, demo data |
 | `src/frontend/` | UI Kit page |
 | `skills/retest-review/` | Agent skill |
 
@@ -105,7 +102,7 @@ npm ci
 npm run verify   # types, manifest, tests, and a build with Forge's own bundler
 ```
 
-First deployment, in your own terminal because the login is interactive:
+`app.id` in `manifest.yml` belongs to the deployed app. To deploy your own copy, register it first, in your own terminal because the login is interactive:
 
 ```bash
 npx forge login
@@ -113,7 +110,7 @@ npx forge site provision
 npx forge register "Retest Map"
 ```
 
-`forge register` replaces the placeholder `app.id` in `manifest.yml`. Then run `npx forge lint`, `npx forge deploy` and `npx forge install`.
+`forge register` replaces `app.id` in `manifest.yml`. Then run `npx forge lint`, `npx forge deploy` and `npx forge install`.
 
 ### `app.rovo` and the published schema
 

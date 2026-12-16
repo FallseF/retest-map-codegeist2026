@@ -323,53 +323,27 @@ describe('Jira work items', () => {
 });
 
 describe('related work items', () => {
-  const graph = (body: object, status = 200) => (): Response => new Response(JSON.stringify(body), { status });
-  const hit = (id: string): object => ({
-    data: { jiraWorkItemHierarchy: { edges: [{ node: { id: `ari:cloud:jira:site:issue/${id}`, summary: 'x' } }], pageInfo: { hasNextPage: false } } },
-  });
-  const empty = { data: { jiraWorkItemHierarchy: { edges: [], pageInfo: { hasNextPage: false } } } };
-
-  const prepare = async (): Promise<void> => {
-    await callOk(ALICE, 'loadDemo');
-    await createSamples(ALICE);
-  };
   const find = (): Promise<any> => callOk(ALICE, 'findRelated', { caseId: 'ECO-104' });
 
-  it('uses Teamwork Graph with the required operation name and the site id from the runtime', async () => {
-    await prepare();
-    const extra = forge.addIssue({ key: 'LAB-50', summary: 'Leak test' });
-    forge.graphAnswers = [graph(hit(extra.id))];
+  it('lists the Jira links of the change without any remark', async () => {
+    await callOk(ALICE, 'loadDemo');
+    const { case: record } = await createSamples(ALICE);
+    forge.addIssue({ key: 'LAB-50', summary: 'Leak test', blocks: [record.changeIssue.id] });
+    forge.addIssue({ key: 'LAB-51', visibleTo: [BOB], blocks: [record.changeIssue.id] });
     const result = await find();
-    expect(result).toMatchObject({ source: 'Teamwork Graph', issues: [{ key: 'LAB-50', summary: 'Leak test' }] });
-    const [first] = forge.graphCalls;
-    expect(first!.operationName).toBe('retestmap_workItemHierarchy');
-    expect(first!.query).toContain('query retestmap_workItemHierarchy(');
-    expect(first!.query).toMatch(/\bsummary\b/);
-    expect(first!.query).not.toMatch(/\btitle\b/);
-    expect((first!.variables as any).id).toMatch(/^ari:cloud:jira:11111111-2222-3333-4444-555555555555:issue\/\d+$/);
-  });
-
-  it('retries once', async () => {
-    await prepare();
-    const extra = forge.addIssue({ key: 'LAB-50' });
-    forge.graphAnswers = [graph({ errors: [{ message: 'User is not permitted to query this organization' }] }), graph(hit(extra.id))];
-    expect((await find()).source).toBe('Teamwork Graph');
-    expect(forge.graphCalls).toHaveLength(2);
-  });
-
-  it.each([
-    ['empty answers', graph(empty), 'returned no work items'],
-    ['GraphQL errors', graph({ errors: [{ message: 'not permitted' }] }), 'not permitted'],
-    ['HTTP errors', graph({}, 502), 'status 502'],
-  ])('falls back to Jira links after %s and says why', async (_name, answer, reason) => {
-    await prepare();
-    forge.graphAnswers = [answer];
-    const result = await find();
-    expect(forge.graphCalls).toHaveLength(2);
-    expect(result.source).toBe('Jira REST fallback');
-    expect(result.note).toContain(reason);
+    expect(Object.keys(result)).toEqual(['source', 'issues']);
+    expect(result.source).toBe('Jira issue links');
     expect(result.issues.map((issue: any) => [issue.key, issue.relation])).toEqual([
-      ['LAB-2', 'is blocked by'], ['LAB-3', 'is blocked by'], ['LAB-4', 'is blocked by'], ['LAB-5', 'is blocked by'],
+      ['LAB-2', 'is blocked by'], ['LAB-3', 'is blocked by'], ['LAB-4', 'is blocked by'], ['LAB-5', 'is blocked by'], ['LAB-50', 'is blocked by'],
     ]);
+  });
+
+  it('answers with an empty list when nothing is linked, and with an error when Jira fails', async () => {
+    forge.addIssue({ key: 'LAB-60' });
+    await callOk(ALICE, 'loadDemo');
+    await callOk(ALICE, 'linkIssue', { caseId: 'ECO-104', issueKey: 'LAB-60' });
+    expect(await find()).toEqual({ source: 'Jira issue links', issues: [] });
+    forge.jiraDown = true;
+    expect(await call(ALICE, 'findRelated', { caseId: 'ECO-104' })).toMatchObject({ ok: false, error: { code: 'JIRA_UNAVAILABLE' } });
   });
 });
