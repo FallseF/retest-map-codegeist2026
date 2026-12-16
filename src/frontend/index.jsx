@@ -150,14 +150,21 @@ const App = () => {
     setSelectedId(null);
   };
 
-  const callOnCase = async (name, payload) => {
-    const succeeded = await run(name, { ...payload, caseId: record.id, version: record.version });
-    if (!succeeded) {
+  /** Sends a step for the case as shown here. Resolves to the answer, or to null when it failed. */
+  const askOnCase = async (name, payload) => {
+    const answer = await request(name, { ...payload, caseId: record.id, version: record.version });
+    if (!answer) {
       // A stale tab must not keep showing old results next to the error.
       const latest = await callResolver('open', {}).catch(() => null);
       if (latest?.ok) show(latest.data);
     }
-    return succeeded;
+    return answer;
+  };
+  /** The same for a step that returns the new page state. Resolves to true when it succeeded. */
+  const callOnCase = async (name, payload) => {
+    const next = await askOnCase(name, payload);
+    if (next) show(next);
+    return Boolean(next);
   };
 
   const loadDemo = async () => {
@@ -232,7 +239,6 @@ const App = () => {
           )}
           {record && (
             <ButtonGroup label="Case actions">
-              {rovoEnabled && evaluation && <Button onClick={askRovo}>Ask Rovo</Button>}
               {record.kind === 'sample'
                 ? <Button isDisabled={busy} onClick={resetDemo}>Reset Demo</Button>
                 : <Button isDisabled={busy} onClick={loadDemo}>{demoLoaded ? 'Open Demo Scenario' : 'Load Realistic Demo Scenario'}</Button>}
@@ -324,7 +330,16 @@ const App = () => {
           </TabPanel>
           <TabPanel>
             <Box xcss={tabContent}>
-              <JiraPanel key={record.id} record={record} jira={jira} busy={busy} call={callOnCase} ask={request} />
+              <JiraPanel
+                key={record.id}
+                record={record}
+                evaluation={evaluation}
+                jira={jira}
+                busy={busy}
+                call={callOnCase}
+                ask={request}
+                askOnCase={askOnCase}
+              />
             </Box>
           </TabPanel>
           {evaluation && (

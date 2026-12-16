@@ -7,6 +7,7 @@ import { findRelatedIssues } from './jira/related';
 import * as cases from './service/cases';
 import { readJiraFacts } from './service/jiraFacts';
 import * as samples from './service/sampleIssues';
+import { postSummaryComment } from './service/summaryComment';
 import { CaseStore } from './storage/caseStore';
 import { serialize } from './storage/serialize';
 import {
@@ -164,6 +165,15 @@ const handlers: Record<string, (call: Call) => Promise<object>> = {
     const { record, message, needsAttention } = await samples.dismissUnverifiedIssues(store, versionOf(payload), issueIds);
     return toView(store, record, message, needsAttention);
   },
+  async postSummaryComment({ store, payload }) {
+    return postSummaryComment(store, caseIdOf(payload), {
+      version: payload.version,
+      changeIssueKey: payload.changeIssueKey,
+      componentId: readText(payload, 'componentId', 'Component'),
+      targetRevision: readRevision(payload, 'targetRevision', 'Target revision'),
+      text: payload.text,
+    });
+  },
   async findRelated({ store, payload }) {
     const record = await store.require(caseIdOf(payload));
     if (!record.changeIssue) {
@@ -176,7 +186,7 @@ const handlers: Record<string, (call: Call) => Promise<object>> = {
   },
 };
 
-/** Handlers that change nothing in storage. All others run one at a time per user. */
+/** Handlers that change nothing. All others run one at a time per user. */
 const READ_ONLY = new Set(['open', 'listProjects', 'findRelated', 'previewTool']);
 
 /** Turns expected failures into values, so the page can show them instead of a generic crash. */

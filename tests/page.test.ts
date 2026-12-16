@@ -82,6 +82,19 @@ describe('Rovo', () => {
     }]);
   });
 
+  it('has one button, which waits until a change is selected', async () => {
+    const page = await loadDemo();
+    expect(page.all('Button').filter((node) => page.text(node) === 'Ask Rovo')).toHaveLength(1);
+    expect(page.button('Ask Rovo').props.isDisabled).toBe(true);
+    expect(page.text()).toContain('Select a target revision (for example, F1 -> F2) to ask Rovo about a change.');
+    expect(page.text()).not.toContain('if Fixture changes to F1?');
+    await page.click('F1 -> F2');
+    expect(page.button('Ask Rovo').props.isDisabled).toBe(false);
+    expect(page.text()).not.toContain('to ask Rovo about a change.');
+    await page.click('F1 (current)');
+    expect(page.button('Ask Rovo').props.isDisabled).toBe(true);
+  });
+
   it('says next to the button how to reach the agent from the top bar', async () => {
     const page = await loadDemo();
     expect(page.text()).toContain('Ask Rovo If Rovo Chat does not open from this page, click Open Rovo Chat in the top bar -> Menu -> View all agents -> All agents -> Retest Reviewer.');

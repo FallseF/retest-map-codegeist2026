@@ -4,6 +4,7 @@ import {
 } from '@forge/react';
 import { markerOf, MAX_SAMPLE_ISSUES, planSampleIssues } from '../engine';
 import { JiraCheckNotice, WorkItem } from './shared';
+import { SummaryComment } from './SummaryComment';
 
 const keyField = xcss({ width: '140px' });
 
@@ -153,7 +154,7 @@ const SampleWorkItems = ({ record, busy, call, ask }) => {
   );
 };
 
-export const JiraPanel = ({ record, jira, busy, call, ask }) => {
+export const JiraPanel = ({ record, evaluation, jira, busy, call, ask, askOnCase }) => {
   const [found, setFound] = useState(null);
   // The list is only valid for the case version and the change it was looked up for.
   const signature = JSON.stringify([record.id, record.version, record.changeIssue?.key]);
@@ -205,6 +206,8 @@ export const JiraPanel = ({ record, jira, busy, call, ask }) => {
           <SampleWorkItems record={record} busy={busy} call={call} ask={ask} />
         </Stack>
       )}
+
+      <SummaryComment record={record} evaluation={evaluation} busy={busy} askOnCase={askOnCase} />
 
       <Stack space="space.100">
         <Heading as="h3" size="small">Tests you may have missed</Heading>

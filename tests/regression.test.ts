@@ -731,6 +731,9 @@ describe('P1-4: the judge steps can be repeated', () => {
     await page.click('Create sample Jira work items...');
     await page.choose('sample-project', { value: '20001' });
     await page.click('Create');
+    expect(page.text()).toContain('Rerun 2, reusable 2, unknown 0.');
+    await page.click('Post comment to LAB-1');
+    expect(page.text()).toContain('Posted comment 50001 to LAB-1');
     [...forge.issues.values()][2]!.status = 'Done';
     forge.issues.delete([...forge.issues.keys()][1]!);
     const reloaded = await Page.open(ALICE);
@@ -741,6 +744,7 @@ describe('P1-4: the judge steps can be repeated', () => {
     await reloaded.click('Dismiss 1 unverified');
     expect((await openCase(ALICE)).createdIssues).toEqual([]);
     expect(forge.issues.size).toBe(0);
+    expect(forge.comments).toEqual([]);
     await reloaded.click('Reset Demo');
     expect(reloaded.verdicts()).toEqual(['REUSABLE', 'REUSABLE', 'REUSABLE', 'REUSABLE']);
   });

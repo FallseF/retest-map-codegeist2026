@@ -64,5 +64,8 @@ export const Panel = ({ children }) => (
 export const changeLabel = (change) =>
   change.isBaseline ? change.toRevision : `${change.fromRevision} -> ${change.toRevision}`;
 
+/** Start of a hint for steps that make no sense while the component stays at its current revision. */
+export const SELECT_REVISION = 'Select a target revision (for example, F1 -> F2)';
+
 export const rovoPrompt = (caseId, change) =>
   `In Retest Map case ${caseId}, which tests must I rerun if ${change.componentName} changes to ${change.toRevision}? Explain the dependency path for each one.`;

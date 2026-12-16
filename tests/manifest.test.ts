@@ -1,10 +1,12 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 // @ts-expect-error Plain JavaScript shared with `npm run validate:manifest`.
 import { checkManifest } from '../scripts/manifest-checks.mjs';
 import * as entry from '../src/index';
+import { listRepoFiles } from './support/repoFiles';
 
 const read = (file: string): string => readFileSync(file, 'utf8');
 const manifest = parse(read('manifest.yml'));
@@ -66,9 +68,24 @@ describe('skill', () => {
     expect(meta.description.length).toBeGreaterThanOrEqual(50);
     expect(meta.description.length).toBeLessThanOrEqual(1024);
     expect(meta['allowed-tools']).toBe('preview-retest');
+    expect(meta.license).toBe('MIT');
     const codes = read('src/engine/types.ts').match(/ReasonCode =([^;]+);/)![1]!.match(/[A-Z_]{5,}/g)!;
     expect(codes).toHaveLength(9);
     for (const code of codes) expect(body).toContain(code);
+  });
+});
+
+describe('publication', () => {
+  it('names the same license everywhere', () => {
+    expect(read('LICENSE')).toMatch(/^MIT License\n\nCopyright \(c\) 2026 Yuto Aoki\n/);
+    expect(JSON.parse(read('package.json')).license).toBe('MIT');
+    expect(JSON.parse(read('package-lock.json')).packages[''].license).toBe('MIT');
+  });
+
+  it('JUDGES.md gives the MCP address of this app', () => {
+    const id = manifest.app.id.split('/').at(-1);
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(read('JUDGES.md')).toContain(`https://mcp.atlassian.com/forge/${id}`);
   });
 });
 
@@ -76,10 +93,21 @@ describe('portability', () => {
   it('contains no site address and no custom field id in any file', () => {
     // Built from parts so that this file does not match itself.
     const forbidden = [['atlassian', 'net'].join('.'), ['customfield', ''].join('_')];
-    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' })
-      .split('\n').filter((file) => file && existsSync(file));
+    const files = listRepoFiles();
     expect(files).toContain('manifest.yml');
     const hits = files.filter((file) => forbidden.some((text) => read(file).includes(text)));
     expect(hits).toEqual([]);
+  });
+
+  it.each(['no Git data', 'Git data that cannot be read'])('lists the files of a ZIP download with %s', (state) => {
+    const root = mkdtempSync(join(tmpdir(), 'retest-map-'));
+    try {
+      for (const folder of ['src/engine', 'node_modules/x', 'dist']) mkdirSync(join(root, folder), { recursive: true });
+      for (const file of ['manifest.yml', 'src/engine/a.ts', 'node_modules/x/b.js', 'dist/c.js']) writeFileSync(join(root, file), '');
+      if (state !== 'no Git data') writeFileSync(join(root, '.git'), 'gitdir: nowhere');
+      expect(listRepoFiles(root).sort()).toEqual(['manifest.yml', join('src', 'engine', 'a.ts')]);
+    } finally {
+      rmSync(root, { recursive: true });
+    }
   });
 });

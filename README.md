@@ -4,7 +4,9 @@ A Jira app for test and manufacturing engineers. Change one fixture and see whic
 
 A test result is only evidence for the setup it was measured with. When a fixture moves from F1 to F2, the product is the same and the Jira work items still say Done, but some of those results were measured on a setup that no longer exists. Retest Map records the revisions behind every result, follows the dependencies, and sorts each test into **Rerun**, **Reusable** or **Unknown**.
 
-Judges: start with [JUDGES.md](JUDGES.md).
+The result can go back to the team: with one click, the retest summary becomes a comment on the Jira work item of the change. The page shows the full text first.
+
+Judges: start with [JUDGES.md](JUDGES.md). Data handling: [PRIVACY.md](PRIVACY.md). License: [MIT](LICENSE).
 
 ## How it works
 
@@ -59,12 +61,12 @@ A typed revision is matched to the registered ones without regard to case, by on
 |---|---|
 | `storage:app` | Cases, in Forge KVS |
 | `read:jira-work` | Live key and status of linked work items, always as the current user. The work items linked to the change, as suggestions for tests that may be missing. Finding sample work items again after an interrupted attempt. |
-| `write:jira-work` | "Create sample Jira work items" and deleting those same items. Nothing else writes to Jira. |
+| `write:jira-work` | Creating sample work items, linking them to each other and deleting them. Posting the retest summary as a comment on the work item of the change. Each happens only when you choose the button, and with your own permissions. |
 
 - The app has no external egress, no remote backend and no LLM calls of its own.
 - KVS keys contain the caller's account ID, which is taken from the Forge invocation context. Account IDs in tool input are ignored, and another person's case ID resolves to nothing.
 - Titles and statuses of work items are read on demand and not stored.
-- Deleting a case removes its content. A version number stays, so that a late save cannot bring it back.
+- Deleting a case removes its content. Version markers stay, and their keys contain the account ID, so that a late save cannot bring the case back. [PRIVACY.md](PRIVACY.md) has the details.
 
 ## Limits
 
@@ -73,6 +75,11 @@ A typed revision is matched to the registered ones without regard to case, by on
 - The answer covers the dependencies people registered. It does not approve a change, a release or regulatory compliance.
 - An action answer is at most 18,000 bytes. Longer lists are shortened, and the answer says so.
 - Jira creates at most 50 work items at once, so the sample stops before that.
+- A long retest summary leaves out tests, reusable ones first, and says how many. The counts cover all tests.
+
+## Retest summary in Jira
+
+**Post retest summary to change work item** is on the **Jira work items** tab. The comment lists the change, the counts, and for each test the verdict, reason code, dependency path and result ID. Notes typed with a result are left out. The page and the resolver build the comment with the same function, `buildSummaryComment`. The resolver builds it again from stored data and a new Jira check, and posts it only if it matches the preview word for word. If the case, the linked work item or a verdict changed in the meantime, it posts nothing and the page shows the new preview.
 
 ## Saving and cleanup
 
@@ -91,7 +98,7 @@ Creating and deleting sample work items only works from a page that shows the cu
 | `src/resolver.ts`, `src/service/` | Page functions, validation, case edits |
 | `src/storage/`, `src/jira/`, `src/demo/` | KVS access and versioning, Jira REST, demo data |
 | `src/frontend/` | UI Kit page |
-| `skills/retest-review/` | Agent skill |
+| `skills/retest-review/` | Agent skill. [JUDGES.md](JUDGES.md#the-skill-in-an-external-agent) shows how to use it in an external agent. |
 
 ## Develop
 
@@ -115,3 +122,7 @@ npx forge register "Retest Map"
 ### `app.rovo` and the published schema
 
 Apps with `rovo:skill` or `rovo:mcp` need `app.rovo` for deployments from 2027-01-05 ([manifest reference](https://developer.atlassian.com/platform/forge/manifest-reference/)). The JSON schema in `@forge/manifest` 13.11.0 does not list that property and reports `app should NOT have additional property 'rovo'`. The Forge CLI 16.2.0 skips the JSON schema when it lints, so it is not affected. `npm run validate:manifest` therefore runs the CLI's validators on the full file, the JSON schema on the file without `app.rovo`, and checks `app.rovo` against its documented limits.
+
+## License
+
+[MIT](LICENSE), including the skill in `skills/retest-review/`.

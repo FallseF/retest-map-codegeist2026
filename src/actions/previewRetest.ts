@@ -3,6 +3,7 @@ import {
   MAX_REVISION_LENGTH,
   resolveComponent,
   resolveRevision,
+  verdictSummary,
   type ComponentNode,
   type RetestEvaluation,
   type TestEvaluation,
@@ -225,7 +226,7 @@ export async function previewForAccount(accountId: string | undefined, input: Pr
     caseTitle: caseRecord.title,
     dataSource: caseRecord.kind,
     change: evaluation.change,
-    verdictSummary: `${evaluation.headline} Rerun ${evaluation.counts.rerun}, reusable ${evaluation.counts.reusable}, unknown ${evaluation.counts.unknown}.`,
+    verdictSummary: verdictSummary(evaluation),
     counts: evaluation.counts,
     jiraCheck: {
       status: facts.status,

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Button, CodeBlock, Heading, Inline, Stack, Text } from '@forge/react';
-import { rovoPrompt } from './shared';
+import { rovoPrompt, SELECT_REVISION } from './shared';
 
 export const RovoPanel = ({ record, evaluation, jira, busy, rovoEnabled, onAskRovo, ask }) => {
   const [output, setOutput] = useState(null);
@@ -17,11 +17,13 @@ export const RovoPanel = ({ record, evaluation, jira, busy, rovoEnabled, onAskRo
       <Stack space="space.100">
         <Heading as="h3" size="small">Ask in Rovo Chat</Heading>
         <Text color="color.text.subtle">The Retest Reviewer agent calls the same rules as this page. It can read your cases but not change them.</Text>
-        <CodeBlock language="text" text={rovoPrompt(record.id, change)} shouldWrapLongLines />
+        {change.isBaseline
+          ? <Text>{`${SELECT_REVISION} to ask Rovo about a change.`}</Text>
+          : <CodeBlock language="text" text={rovoPrompt(record.id, change)} shouldWrapLongLines />}
         {rovoEnabled
           ? (
             <Stack space="space.050">
-              <Inline><Button onClick={onAskRovo}>Ask Rovo</Button></Inline>
+              <Inline><Button isDisabled={change.isBaseline} onClick={onAskRovo}>Ask Rovo</Button></Inline>
               <Text size="small" color="color.text.subtle">
                 {'If Rovo Chat does not open from this page, click Open Rovo Chat in the top bar -> Menu -> View all agents -> All agents -> Retest Reviewer.'}
               </Text>

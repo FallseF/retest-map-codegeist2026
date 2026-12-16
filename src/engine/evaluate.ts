@@ -322,3 +322,7 @@ export function evaluateRetest(
     notes,
   };
 }
+
+/** The result in one line, worded the same for the action and for the Jira comment. */
+export const verdictSummary = ({ headline, counts }: RetestEvaluation): string =>
+  `${headline} Rerun ${counts.rerun}, reusable ${counts.reusable}, unknown ${counts.unknown}.`;

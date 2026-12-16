@@ -1,5 +1,5 @@
 import api, { route, type Route } from '@forge/api';
-import type { IssueLink, NumberedTarget } from '../engine';
+import type { AdfNode, IssueLink, NumberedTarget } from '../engine';
 import { AppError } from '../errors';
 
 export interface IssueDetails extends IssueLink {
@@ -339,6 +339,30 @@ export async function deleteIssue(id: string): Promise<DeleteOutcome> {
     if (error instanceof AppError) return 'unknown';
     throw error;
   }
+}
+
+/**
+ * Adds a comment as the current user and returns its id. Throws JIRA_OUTCOME_UNKNOWN if Jira
+ * may have saved it without us seeing the answer, so that nobody posts it twice by accident.
+ */
+export async function addComment(issue: IssueLink, document: AdfNode): Promise<string> {
+  const unknown = (): AppError =>
+    new AppError('JIRA_OUTCOME_UNKNOWN', `Jira did not confirm the comment. Look at ${issue.key} before you post it again.`);
+  const { status, body } = await request(route`/rest/api/3/issue/${issue.id}/comment`, {
+    method: 'POST',
+    body: { body: document },
+  }).catch((error: unknown) => {
+    if (error instanceof AppError && error.code === 'JIRA_NOT_AUTHORIZED') throw error;
+    throw unknown();
+  });
+  if (status === 403 || status === 404) {
+    throw new AppError('ISSUE_NOT_READABLE', `${issue.key} does not exist, or you may not comment on it. Nothing was posted.`);
+  }
+  if (status >= 500 || status === 408) throw unknown();
+  if (!succeeded(status)) throw failure(body, status);
+  const { id } = (body ?? {}) as { id?: string };
+  if (!id) throw unknown();
+  return id;
 }
 
 export async function readLinkedIssues(id: string): Promise<RelatedIssue[]> {

@@ -1,6 +1,7 @@
 ---
 name: retest-review
 description: Decide which passing tests must be rerun after a fixture, rig, probe or camera changes revision, and explain the dependency path behind each verdict.
+license: MIT
 allowed-tools: preview-retest
 ---
 # Retest review

@@ -32,6 +32,7 @@ const storage = new Map<string, string>();
 export const forge = {
   storage,
   issues: new Map<string, FakeIssue>(),
+  comments: [] as Array<{ id: string; issueId: string; author: string; body: any }>,
   requests: [] as RecordedRequest[],
   jiraDown: false,
   faults: [] as Fault[],
@@ -59,6 +60,7 @@ export const forge = {
   reset(): void {
     storage.clear();
     this.issues.clear();
+    this.comments = [];
     this.requests = [];
     this.jiraDown = false;
     this.faults = [];
@@ -180,6 +182,16 @@ function answerJira(method: string, path: string, body: any): Response {
     );
     return json(200, { issues: hits.map(toJira), isLast: true });
   }
+  const commentMatch = pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)\/comment$/);
+  if (commentMatch && method === 'POST') {
+    const issue = findIssue(decodeURIComponent(commentMatch[1] as string));
+    if (!issue) return json(404, { errorMessages: ['Issue does not exist or you do not have permission to see it.'] });
+    if (body.body?.type !== 'doc' || body.body.version !== 1) return json(400, { errorMessages: ['Comment body is not valid!'] });
+    if (JSON.stringify(body.body).length > 32_767) return json(400, { errorMessages: ['The entered text is too long.'] });
+    const comment = { id: String(50_001 + forge.comments.length), issueId: issue.id, author: forge.currentUser, body: body.body };
+    forge.comments.push(comment);
+    return json(201, { id: comment.id });
+  }
   const issueMatch = pathname.match(/^\/rest\/api\/3\/issue\/([^/]+)$/);
   if (issueMatch) {
     const issue = findIssue(decodeURIComponent(issueMatch[1] as string));
@@ -187,6 +199,7 @@ function answerJira(method: string, path: string, body: any): Response {
     if (method === 'DELETE') {
       if (forge.undeletable.has(issue.id)) return json(403, { errorMessages: ['No delete permission.'] });
       forge.issues.delete(issue.id);
+      forge.comments = forge.comments.filter((comment) => comment.issueId !== issue.id);
       return json(204, null);
     }
     if (query.includes('issuelinks')) {

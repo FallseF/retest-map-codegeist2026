@@ -15,7 +15,8 @@ permissions:
   scopes:
     - storage:app
     - read:jira-work
-    # Only used by "Create sample work items" and its cleanup button.
+    # Only used when the user chooses a button: create, link or delete sample work items,
+    # or post the retest summary as a comment.
     - write:jira-work
 modules:
   jira:globalPage:
